@@ -10,12 +10,12 @@ _PII_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
     (
         "dni",
-        re.compile(r"\b\d{8}[-\s]?[A-HJ-NP-TV-Z]\b"),
+        re.compile(r"\b\d{8}[-\s]?[A-HJ-NP-TV-Z]\b", re.IGNORECASE),
         "[REDACTED_DNI]",
     ),
     (
         "nie",
-        re.compile(r"\b[XYZ]\d{7}[-\s]?[A-HJ-NP-TV-Z]\b"),
+        re.compile(r"\b[XYZ]\d{7}[-\s]?[A-HJ-NP-TV-Z]\b", re.IGNORECASE),
         "[REDACTED_NIE]",
     ),
     (

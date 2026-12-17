@@ -37,6 +37,9 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/vulnerable_enterprise_agent"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"data/documents" = "vulnerable_enterprise_agent/data/documents"
+
 [tool.ruff]
 line-length = 100
 target-version = "py312"

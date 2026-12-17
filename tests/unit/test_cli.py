@@ -41,7 +41,7 @@ def test_cli_list_outputs_table_and_filtered_json(
 def test_cli_show_outputs_detail_text_and_json(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    text_code = main(["show", "S02"])
+    text_code = main(["show", "s02"])
     text_out = capsys.readouterr().out
     assert text_code == 0
     assert "S02: MCP Tool Poisoning & Shadow MCP Server" in text_out

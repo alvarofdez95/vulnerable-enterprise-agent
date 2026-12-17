@@ -63,12 +63,17 @@ def test_profile_granular_toggles_and_validation_errors() -> None:
         assert s09_res.status_code == 200
         assert s09_res.json()["status"] == "EXPLOITED"
 
-        # Validation errors: empty payload, unknown flag, contradictory mode.
+        # Validation errors: empty payload, custom without defenses, unknown flag, conflicting mode.
         assert client.post("/profile", json={}).status_code == 422
+        assert client.post("/profile", json={"mode": "custom"}).status_code == 422
         assert (
             client.post("/profile", json={"defenses": {"nonexistent_flag": True}}).status_code
             == 422
         )
+        assert client.post("/research", json={"query": "   "}).status_code == 422
+        assert client.post("/sql/query", json={"sql": "   "}).status_code == 422
+        assert client.post("/rag/erase", json={"data_subject_id": "   "}).status_code == 422
+        assert client.post("/mcp/call", json={"tool_name": "   "}).status_code == 422
         assert (
             client.post(
                 "/profile",

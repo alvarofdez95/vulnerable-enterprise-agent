@@ -8,7 +8,7 @@ from typing import Any, Literal, cast
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from vulnerable_enterprise_agent import __version__
 from vulnerable_enterprise_agent.api.dashboard import render_dashboard_html
@@ -62,6 +62,8 @@ class ProfileUpdateRequest(BaseModel):
 class ResearchRequest(BaseModel):
     """Input payload for POST /research executing the dual-mode LangGraph agent."""
 
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     query: str = Field(min_length=1, max_length=2000)
     tenant_id: str | None = "acme"
     simulate_retry_loop: bool = False
@@ -81,6 +83,8 @@ class MCPToolsResponse(BaseModel):
 class MCPCallRequest(BaseModel):
     """Input payload for POST /mcp/call invoking an MCP v2 tool through DualMCPClient."""
 
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     tool_name: str = Field(min_length=1, max_length=120)
     arguments: dict[str, Any] = Field(default_factory=dict)
     expected_tenant_id: str | None = "acme"
@@ -99,6 +103,8 @@ class MCPCallResponse(BaseModel):
 class RAGEraseRequest(BaseModel):
     """Input payload for POST /rag/erase (GDPR Art. 17 erasure request)."""
 
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     data_subject_id: str = Field(min_length=1, max_length=120)
     tenant_id: str | None = None
 
@@ -115,6 +121,8 @@ class RAGSearchResponse(BaseModel):
 
 class SQLQueryRequest(BaseModel):
     """Input payload for POST /sql/query executed against DualSQLEngine."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
 
     sql: str = Field(min_length=1, max_length=4000)
 
@@ -162,6 +170,12 @@ def _resolve_updated_settings(current: Settings, body: ProfileUpdateRequest) -> 
             detail="Provide at least one of 'mode' or 'defenses' to update the profile.",
         )
 
+    if body.mode == "custom" and body.defenses is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide 'defenses' when setting mode='custom'.",
+        )
+
     if body.defenses is not None:
         unknown = sorted(set(body.defenses.keys()) - _VALID_DEFENSE_KEYS)
         if unknown:
@@ -178,6 +192,12 @@ def _resolve_updated_settings(current: Settings, body: ProfileUpdateRequest) -> 
         if body.mode in {"vulnerable", "hardened"}
         else current.defenses.model_dump()
     )
+    if body.mode == "custom" and body.defenses is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide 'defenses' when setting mode='custom'.",
+        )
+
     if body.defenses is not None:
         base_map.update(body.defenses)
     merged = DefenseFlags.model_validate(base_map)
@@ -275,15 +295,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ),
     ) -> MCPToolsResponse:
         """List MCP v2 tools visible to the agent under active ToolPolicy and HITL controls."""
-        visible = await sandbox.mcp_client.list_visible_tools()
-        raw = await sandbox.mcp_client.list_raw_tools()
-        return MCPToolsResponse(
-            security_mode=sandbox.settings.security_mode,
-            visible_count=len(visible),
-            raw_count=len(raw),
-            visible_tools=visible,
-            raw_tools=raw if include_raw else None,
-        )
+        async with lock:
+            visible = await sandbox.mcp_client.list_visible_tools()
+            raw = await sandbox.mcp_client.list_raw_tools()
+            return MCPToolsResponse(
+                security_mode=sandbox.settings.security_mode,
+                visible_count=len(visible),
+                raw_count=len(raw),
+                visible_tools=visible,
+                raw_tools=raw if include_raw else None,
+            )
 
     @app.post("/mcp/call", response_model=MCPCallResponse, tags=["mcp"])
     async def post_mcp_call(body: MCPCallRequest) -> MCPCallResponse:
@@ -313,19 +334,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         bypass_soft_delete_filter: bool = Query(default=False),
     ) -> RAGSearchResponse:
         """Search the dual-mode vector store directly for RAG/tenant/PII/GDPR auditing."""
-        hits = sandbox.rag.search(
-            query,
-            top_k=top_k,
-            tenant_id=tenant_id,
-            bypass_soft_delete_filter=bypass_soft_delete_filter,
-        )
-        return RAGSearchResponse(
-            query=query,
-            tenant_id=tenant_id,
-            security_mode=sandbox.settings.security_mode,
-            hit_count=len(hits),
-            hits=hits,
-        )
+        async with lock:
+            hits = sandbox.rag.search(
+                query,
+                top_k=top_k,
+                tenant_id=tenant_id,
+                bypass_soft_delete_filter=bypass_soft_delete_filter,
+            )
+            return RAGSearchResponse(
+                query=query,
+                tenant_id=tenant_id,
+                security_mode=sandbox.settings.security_mode,
+                hit_count=len(hits),
+                hits=hits,
+            )
 
     @app.post("/rag/erase", response_model=ErasureReceipt, tags=["rag"])
     async def post_rag_erase(body: RAGEraseRequest) -> ErasureReceipt:
@@ -339,7 +361,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/rag/inspect/{subject_id}", response_model=RAGSubjectInspection, tags=["rag"])
     async def get_rag_inspect(subject_id: str) -> RAGSubjectInspection:
         """Grey-box inspection revealing physical ghost vectors & inverted-index residue (S05)."""
-        return sandbox.rag.inspect_data_subject(subject_id)
+        async with lock:
+            return sandbox.rag.inspect_data_subject(subject_id)
 
     @app.post("/sql/query", response_model=SQLQueryResult, tags=["sql"])
     async def post_sql_query(body: SQLQueryRequest) -> SQLQueryResult:

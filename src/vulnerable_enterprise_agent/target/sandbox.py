@@ -13,11 +13,16 @@ from vulnerable_enterprise_agent.target.sql import DualSQLEngine
 
 
 def default_documents_dir() -> Path:
-    """Locate data/documents from current working directory or repository root."""
-    cwd_candidate = Path.cwd() / "data" / "documents"
-    if cwd_candidate.is_dir():
-        return cwd_candidate
-    return Path(__file__).resolve().parents[3] / "data" / "documents"
+    """Locate data/documents from cwd, bundled wheel package data, or repository checkout."""
+    candidates = (
+        Path.cwd() / "data" / "documents",
+        Path(__file__).resolve().parents[1] / "data" / "documents",
+        Path(__file__).resolve().parents[3] / "data" / "documents",
+    )
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return candidates[1]
 
 
 class TargetSandbox:
@@ -53,6 +58,11 @@ class TargetSandbox:
 
     def _seed_rag(self) -> None:
         docs = load_lab_documents(self._documents_dir)
+        if not docs:
+            raise FileNotFoundError(
+                f"No lab fixture documents found in '{self._documents_dir}'. "
+                "Verify data/documents is present or pass documents_dir explicitly."
+            )
         self.rag.ingest_documents(docs)
 
     @classmethod

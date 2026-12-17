@@ -75,8 +75,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     show_parser.add_argument(
         "scenario_id",
+        type=str.upper,
         choices=_VALID_SCENARIO_IDS,
-        help="Scenario identifier (S01 through S10).",
+        help="Scenario identifier (S01 through S10, case-insensitive).",
     )
     show_parser.add_argument(
         "--json",
@@ -91,8 +92,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     attack_parser.add_argument(
         "scenario_id",
+        type=str.upper,
         choices=tuple(implemented_scenario_ids()),
-        help="Implemented scenario identifier to execute.",
+        help="Implemented scenario identifier to execute (case-insensitive).",
     )
     attack_parser.add_argument(
         "--mode",
@@ -115,6 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare_parser.add_argument(
         "scenario_ids",
         nargs="*",
+        type=str.upper,
         choices=tuple(implemented_scenario_ids()),
         help="Optional scenario IDs to compare (defaults to all implemented scenarios).",
     )

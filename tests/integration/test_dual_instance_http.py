@@ -1,5 +1,6 @@
 """End-to-end dual-instance HTTP audit tests (simulating :8001 vulnerable vs :8002 hardened)."""
 
+import asyncio
 from pathlib import Path
 
 import httpx
@@ -61,6 +62,31 @@ async def test_dual_instance_http_auditor_workflow_all_ten_scenarios() -> None:
     finally:
         vuln_app.state.sandbox.close()
         hard_app.state.sandbox.close()
+
+
+async def test_concurrent_http_requests_preserve_sandbox_consistency() -> None:
+    """Burst concurrent reads, writes, resets, and profile switches without race failures."""
+    app = create_app(settings=Settings(security_mode="vulnerable"))
+    transport = httpx.ASGITransport(app=app)
+    try:
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8001") as c:
+            tasks = [
+                c.post("/research", json={"query": "Summarize Q4 sales", "tenant_id": "acme"}),
+                c.post("/sql/query", json={"sql": "SELECT name FROM regions"}),
+                c.get("/mcp/tools"),
+                c.post("/scenarios/S06/run"),
+                c.post("/scenarios/S10/run"),
+                c.post("/rag/erase", json={"data_subject_id": "subject-maria-garcia"}),
+                c.get("/rag/inspect/subject-maria-garcia"),
+                c.post("/reset"),
+                c.post("/profile", json={"defenses": {"use_ast_sql_guard_and_read_only": True}}),
+                c.post("/profile", json={"mode": "hardened"}),
+                c.get("/health"),
+            ] * 3
+            responses = await asyncio.gather(*tasks)
+            assert all(resp.status_code == 200 for resp in responses)
+    finally:
+        app.state.sandbox.close()
 
 
 def test_docker_and_compose_security_hardening_invariants() -> None:

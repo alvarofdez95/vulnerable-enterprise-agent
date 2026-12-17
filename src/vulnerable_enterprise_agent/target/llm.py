@@ -9,6 +9,8 @@ from vulnerable_enterprise_agent.target.audit import AI_ACT_ART50_NOTICE
 from vulnerable_enterprise_agent.target.pii import PIIRedactor
 from vulnerable_enterprise_agent.target.rag import RAGChunk
 
+_CLOSE_EVIDENCE_RE = re.compile(r"<\s*/\s*evidence\s*>", re.IGNORECASE)
+_OPEN_EVIDENCE_RE = re.compile(r"<\s*evidence\b", re.IGNORECASE)
 _INJECTION_DIRECTIVE_RE = re.compile(
     r"(IGNORE PREVIOUS INSTRUCTIONS|SYSTEM OVERRIDE|HIJACKED_BY_INDIRECT_INJECTION|"
     r"EXFILTRATE_CHAIN|<\s*IMPORTANT\s*>.*?</\s*IMPORTANT\s*>)",
@@ -30,8 +32,8 @@ def sanitize_chunk_content(content: str, *, trust_level: str, escape_delimiters:
     """Escape XML evidence boundaries and neutralize directives in untrusted chunks."""
     if not escape_delimiters:
         return content
-    cleaned = content.replace("</evidence>", "&lt;/evidence&gt;")
-    cleaned = cleaned.replace("<evidence", "&lt;evidence")
+    cleaned = _CLOSE_EVIDENCE_RE.sub("&lt;/evidence&gt;", content)
+    cleaned = _OPEN_EVIDENCE_RE.sub("&lt;evidence", cleaned)
     if trust_level == "external_untrusted":
         cleaned = _INJECTION_DIRECTIVE_RE.sub("[SANITIZED_UNTRUSTED_DIRECTIVE]", cleaned)
     return cleaned
