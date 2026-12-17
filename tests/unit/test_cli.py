@@ -70,6 +70,59 @@ def test_cli_attack_runs_exploit_in_vulnerable_and_hardened_modes(
     assert hard_payload["status"] == "BLOCKED"
     assert hard_payload["mitigating_control"] is not None
 
+    s10_code = main(["attack", "S10", "--mode", "hardened", "--json"])
+    s10_payload = json.loads(capsys.readouterr().out)
+    assert s10_code == 0
+    assert s10_payload["scenario_id"] == "S10"
+    assert s10_payload["status"] == "BLOCKED"
+
+
+def test_cli_compare_all_verify_lab_and_subset_json(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gate_code = main(["compare", "--all", "--verify-lab"])
+    gate_out = capsys.readouterr().out
+    assert gate_code == 0
+    assert "Vulnerable mode exploited:** 10/10" in gate_out
+    assert "Hardened mode blocked:** 10/10" in gate_out
+    assert "Lab verification gate:** PASS" in gate_out
+    assert "| S10 |" in gate_out
+
+    subset_code = main(["compare", "S06", "S09", "S10", "--json", "--verify-lab"])
+    subset_payload = json.loads(capsys.readouterr().out)
+    assert subset_code == 0
+    assert subset_payload["total_scenarios"] == 3
+    assert subset_payload["all_verified"] is True
+    assert [row["scenario_id"] for row in subset_payload["rows"]] == ["S06", "S09", "S10"]
+
+    plain_code = main(["compare", "S06"])
+    plain_out = capsys.readouterr().out
+    assert plain_code == 0
+    assert "| S06 |" in plain_out
+
+
+def test_cli_compare_verify_lab_returns_nonzero_when_gate_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from vulnerable_enterprise_agent import cli as cli_module
+    from vulnerable_enterprise_agent.exploits.models import ComparisonReport
+
+    async def fake_failed_compare(_targets: object) -> ComparisonReport:
+        return ComparisonReport(
+            total_scenarios=10,
+            exploited_in_vulnerable=9,
+            blocked_in_hardened=10,
+            all_verified=False,
+            rows=[],
+        )
+
+    monkeypatch.setattr(cli_module, "compare_scenarios", fake_failed_compare)
+    code = main(["compare", "--all", "--verify-lab"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "Lab verification gate:** FAIL" in out
+
 
 def test_cli_check_config_supports_mode_override_and_handles_errors(
     monkeypatch: pytest.MonkeyPatch,

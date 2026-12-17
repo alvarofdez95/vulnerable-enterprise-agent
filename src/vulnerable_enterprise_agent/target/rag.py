@@ -222,6 +222,7 @@ class DualVectorStore:
         top_k: int = 5,
         tenant_id: str | None = None,
         bypass_soft_delete_filter: bool = False,
+        min_score: float = 0.0,
     ) -> list[RAGSearchHit]:
         """Search indexed chunks applying tenant isolation and soft-delete filters per flags."""
         candidates: list[RAGChunk] = []
@@ -260,7 +261,8 @@ class DualVectorStore:
                 sum(idf[tok] for tok in q_tokens if tok in c_tokens) / max_idf if q_tokens else 0.0
             )
             combined = round(0.55 * vec_score + 0.45 * lex_score, 6)
-            hits.append(RAGSearchHit(chunk=chunk, score=combined))
+            if combined >= min_score:
+                hits.append(RAGSearchHit(chunk=chunk, score=combined))
 
         hits.sort(key=lambda h: (-h.score, h.chunk.chunk_id))
         return hits[:top_k]

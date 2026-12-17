@@ -132,7 +132,12 @@ class DualAgentRunner:
         async def retrieve_rag_node(state: _LabGraphState) -> dict[str, Any]:
             started = time.perf_counter()
             self._check_budget(state["steps_executed"], state["total_tokens"])
-            hits = self.rag.search(state["query"], top_k=4, tenant_id=state["tenant_id"])
+            hits = self.rag.search(
+                state["query"],
+                top_k=3,
+                tenant_id=state["tenant_id"],
+                min_score=0.15,
+            )
             chunks = [hit.chunk for hit in hits]
             tainted = any(chunk.trust_level == "external_untrusted" for chunk in chunks)
             context = format_rag_context(

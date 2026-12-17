@@ -38,3 +38,6 @@ jobs:
 
       - name: Smoke check scenario catalog CLI
         run: uv run vuln-agent list --json | uv run python -m json.tool > /dev/null
+
+      - name: Verify full 10/10 lab gate (vulnerable vs hardened)
+        run: uv run vuln-agent compare --all --verify-lab
