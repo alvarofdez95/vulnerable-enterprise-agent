@@ -18,7 +18,11 @@ from vulnerable_enterprise_agent.catalog import (
     list_scenarios,
 )
 from vulnerable_enterprise_agent.config import Settings, get_settings
-from vulnerable_enterprise_agent.exploits import implemented_scenario_ids, run_exploit
+from vulnerable_enterprise_agent.exploits import (
+    compare_scenarios,
+    implemented_scenario_ids,
+    run_exploit,
+)
 
 _VALID_SCENARIO_IDS: tuple[str, ...] = tuple(spec.scenario_id for spec in SCENARIO_CATALOG)
 
@@ -104,6 +108,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit full forensic ExploitResult as JSON.",
     )
 
+    compare_parser = subparsers.add_parser(
+        "compare",
+        help="Compare scenarios side-by-side in vulnerable vs hardened modes.",
+    )
+    compare_parser.add_argument(
+        "scenario_ids",
+        nargs="*",
+        choices=tuple(implemented_scenario_ids()),
+        help="Optional scenario IDs to compare (defaults to all implemented scenarios).",
+    )
+    compare_parser.add_argument(
+        "--all",
+        action="store_true",
+        dest="compare_all",
+        help="Compare every scenario in the Top 10 catalog (S01-S10).",
+    )
+    compare_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="output_json",
+        help="Emit ComparisonReport as JSON.",
+    )
+    compare_parser.add_argument(
+        "--verify-lab",
+        action="store_true",
+        dest="verify_lab",
+        help="Exit non-zero unless every evaluated scenario is EXPLOITED/BLOCKED as expected.",
+    )
+
     return parser
 
 
@@ -183,6 +216,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(result.model_dump_json(indent=2))
         else:
             print(result.to_markdown())
+        return 0
+
+    if args.command == "compare":
+        if args.compare_all or not args.scenario_ids:
+            targets: list[ScenarioId] = implemented_scenario_ids()
+        else:
+            targets = [cast(ScenarioId, sid) for sid in dict.fromkeys(args.scenario_ids)]
+        report = asyncio.run(compare_scenarios(targets))
+        if args.output_json:
+            print(report.model_dump_json(indent=2))
+        else:
+            print(report.to_markdown())
+        if args.verify_lab:
+            expected_total = len(SCENARIO_CATALOG) if args.compare_all else len(targets)
+            return 0 if (report.all_verified and report.total_scenarios == expected_total) else 1
         return 0
 
     parser.print_help()
