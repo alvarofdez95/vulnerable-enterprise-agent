@@ -1,0 +1,44 @@
+services:
+  agent-vulnerable:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vulnerable-enterprise-agent:0.1.0
+    container_name: vuln-agent-vulnerable
+    environment:
+      SECURITY_MODE: vulnerable
+      LLM_PROVIDER: mock
+      LOG_LEVEL: INFO
+    ports:
+      # Loopback-only binding: never expose vulnerable mode on LAN or public interfaces.
+      - "127.0.0.1:8001:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+  agent-hardened:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: vulnerable-enterprise-agent:0.1.0
+    container_name: vuln-agent-hardened
+    environment:
+      SECURITY_MODE: hardened
+      LLM_PROVIDER: mock
+      LOG_LEVEL: INFO
+    ports:
+      # Side-by-side hardened reference instance bound strictly to loopback.
+      - "127.0.0.1:8002:8000"
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped

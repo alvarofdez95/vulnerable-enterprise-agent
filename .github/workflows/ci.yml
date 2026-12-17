@@ -36,8 +36,10 @@ jobs:
       - name: Run tests with coverage
         run: uv run pytest --cov=vulnerable_enterprise_agent --cov-report=term-missing
 
-      - name: Smoke check scenario catalog CLI
-        run: uv run vuln-agent list --json | uv run python -m json.tool > /dev/null
+      - name: Smoke check CLI and API entrypoints
+        run: |
+          uv run vuln-agent list --json | uv run python -m json.tool > /dev/null
+          uv run vuln-agent-api --version
 
       - name: Verify full 10/10 lab gate (vulnerable vs hardened)
         run: uv run vuln-agent compare --all --verify-lab
