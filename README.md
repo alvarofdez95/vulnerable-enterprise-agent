@@ -25,7 +25,7 @@ Laboratorio open-source de seguridad para agentes de IA empresariales (**LangGra
 - [x] **Paso 2:** `TargetSandbox` reseteable, corpus de laboratorio (`data/documents/`), `PIIRedactor` español, RAG/SQL/MCP v2 duales y grafo LangGraph con `BudgetGuard` y trazas auditables.
 - [x] **Paso 3:** Motor `ExploitResult`/`ComparisonReport`, exploits reproducibles `S01`–`S05` (Indirect Prompt Injection, MCP Tool Poisoning/Shadow MCP, Excessive Agency/HITL, Cross-Tenant Leak y RGPD *Ghost Vectors*) y CLI `vuln-agent attack`.
 - [x] **Paso 4:** Exploits `S06`–`S10` (SQLi, Secretos, DoW, PII español, Kill-Chain), CLI `vuln-agent compare` y *CI verify-lab gate* (10/10).
-- [ ] **Paso 5:** API FastAPI (`127.0.0.1`) lista para auditoría HTTP + panel web interactivo en `/`.
+- [x] **Paso 5:** API FastAPI (`127.0.0.1`) lista para auditoría HTTP (`/health`, `/profile`, `/research`, `/mcp/*`, `/rag/*`, `/sql/query`, `/scenarios`, `/compare`, `/reset`) y panel web interactivo en `/`.
 - [ ] **Paso 6:** `Dockerfile` no-root, `docker-compose.yml` (`:8001` vs `:8002`) y release `v0.1.0`.
 
 ## Uso rápido
@@ -48,6 +48,10 @@ uv run vuln-agent attack S10 --mode hardened --json
 # Comparar los 10 escenarios cara a cara y activar la puerta de verificación 10/10
 uv run vuln-agent compare --all --verify-lab
 uv run vuln-agent compare S06 S09 S10 --json
+
+# Arrancar la API FastAPI y el panel web interactivo en http://127.0.0.1:8000/
+uv run vuln-agent-api --mode vulnerable --port 8001
+uv run vuln-agent-api --mode hardened --port 8002
 
 # Verificar perfil de seguridad activo (vulnerable vs hardened)
 uv run vuln-agent --check-config

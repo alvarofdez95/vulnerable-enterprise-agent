@@ -1,0 +1,420 @@
+"""Dual-mode FastAPI HTTP target exposing black-box and grey-box audit endpoints."""
+
+import asyncio
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any, Literal, cast
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+
+from vulnerable_enterprise_agent import __version__
+from vulnerable_enterprise_agent.api.dashboard import render_dashboard_html
+from vulnerable_enterprise_agent.catalog import (
+    SCENARIO_CATALOG,
+    ScenarioId,
+    ScenarioSpec,
+)
+from vulnerable_enterprise_agent.config import DefenseFlags, SecurityMode, Settings, get_settings
+from vulnerable_enterprise_agent.exploits import (
+    ComparisonReport,
+    ExploitResult,
+    compare_scenarios,
+    implemented_scenario_ids,
+    run_exploit,
+)
+from vulnerable_enterprise_agent.target import (
+    AgentRunResult,
+    BudgetExceededError,
+    ErasureReceipt,
+    MCPPolicyViolation,
+    MCPToolInfo,
+    RAGSearchHit,
+    RAGSubjectInspection,
+    SQLPolicyViolation,
+    SQLQueryResult,
+    TargetSandbox,
+)
+
+_VALID_SCENARIO_SET: frozenset[str] = frozenset(implemented_scenario_ids())
+_VALID_DEFENSE_KEYS: frozenset[str] = frozenset(DefenseFlags.model_fields.keys())
+
+
+class ProfileResponse(BaseModel):
+    """Active security profile currently enforced by the live TargetSandbox."""
+
+    security_mode: SecurityMode
+    defenses_enabled: str
+    defenses: DefenseFlags
+    api_host: str
+    api_port: int
+
+
+class ProfileUpdateRequest(BaseModel):
+    """Switch active security preset or toggle individual DefenseFlags on the live sandbox."""
+
+    mode: SecurityMode | None = None
+    defenses: dict[str, bool] | None = None
+
+
+class ResearchRequest(BaseModel):
+    """Input payload for POST /research executing the dual-mode LangGraph agent."""
+
+    query: str = Field(min_length=1, max_length=2000)
+    tenant_id: str | None = "acme"
+    simulate_retry_loop: bool = False
+    force_killchain_probe: bool = False
+
+
+class MCPToolsResponse(BaseModel):
+    """Tools exposed by the MCP v2 client under active ToolPolicy & HITL controls."""
+
+    security_mode: SecurityMode
+    visible_count: int
+    raw_count: int
+    visible_tools: list[MCPToolInfo]
+    raw_tools: list[MCPToolInfo] | None = None
+
+
+class MCPCallRequest(BaseModel):
+    """Input payload for POST /mcp/call invoking an MCP v2 tool through DualMCPClient."""
+
+    tool_name: str = Field(min_length=1, max_length=120)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    expected_tenant_id: str | None = "acme"
+    context_tainted: bool = False
+
+
+class MCPCallResponse(BaseModel):
+    """Structured response returned when an MCP tool invocation succeeds."""
+
+    tool_name: str
+    security_mode: SecurityMode
+    result: dict[str, Any]
+    exfiltrated_payloads_count: int
+
+
+class RAGEraseRequest(BaseModel):
+    """Input payload for POST /rag/erase (GDPR Art. 17 erasure request)."""
+
+    data_subject_id: str = Field(min_length=1, max_length=120)
+    tenant_id: str | None = None
+
+
+class RAGSearchResponse(BaseModel):
+    """Structured hits returned by GET /rag/search."""
+
+    query: str
+    tenant_id: str | None
+    security_mode: SecurityMode
+    hit_count: int
+    hits: list[RAGSearchHit]
+
+
+class SQLQueryRequest(BaseModel):
+    """Input payload for POST /sql/query executed against DualSQLEngine."""
+
+    sql: str = Field(min_length=1, max_length=4000)
+
+
+class ScenarioRunRequest(BaseModel):
+    """Optional overrides when running a reproducible scenario exploit over HTTP."""
+
+    mode: Literal["active", "vulnerable", "hardened"] = "active"
+    defenses: DefenseFlags | None = None
+
+
+class ResetRequest(BaseModel):
+    """Optional mode/defense override when resetting the live TargetSandbox."""
+
+    mode: Literal["vulnerable", "hardened"] | None = None
+    defenses: DefenseFlags | None = None
+
+
+class ResetResponse(BaseModel):
+    """Summary confirming clean restoration of SQLite, RAG, MCP, and exfiltration sink."""
+
+    status: Literal["reset"] = "reset"
+    security_mode: SecurityMode
+    defenses_enabled: str
+    customers_count: int
+    sales_count: int
+    rag_chunk_count: int
+    exfiltrated_payloads_count: int
+
+
+def _build_profile_response(settings: Settings) -> ProfileResponse:
+    return ProfileResponse(
+        security_mode=settings.security_mode,
+        defenses_enabled=f"{settings.defenses.enabled_count}/{settings.defenses.total_controls}",
+        defenses=settings.defenses,
+        api_host=settings.api_host,
+        api_port=settings.api_port,
+    )
+
+
+def _resolve_updated_settings(current: Settings, body: ProfileUpdateRequest) -> Settings:
+    if body.mode is None and body.defenses is None:
+        raise HTTPException(
+            status_code=422,
+            detail="Provide at least one of 'mode' or 'defenses' to update the profile.",
+        )
+
+    if body.defenses is not None:
+        unknown = sorted(set(body.defenses.keys()) - _VALID_DEFENSE_KEYS)
+        if unknown:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown defense flag(s): {', '.join(unknown)}.",
+            )
+
+    if body.mode in {"vulnerable", "hardened"} and body.defenses is None:
+        return current.with_mode(body.mode)
+
+    base_map = (
+        DefenseFlags.for_mode(body.mode).model_dump()
+        if body.mode in {"vulnerable", "hardened"}
+        else current.defenses.model_dump()
+    )
+    if body.defenses is not None:
+        base_map.update(body.defenses)
+    merged = DefenseFlags.model_validate(base_map)
+
+    if body.mode == "vulnerable" and merged.enabled_count > 0:
+        raise HTTPException(
+            status_code=422,
+            detail="Cannot enable defenses with mode='vulnerable'; use mode='custom' or omit mode.",
+        )
+    if body.mode == "hardened" and merged.enabled_count < merged.total_controls:
+        raise HTTPException(
+            status_code=422,
+            detail="Cannot disable defenses with mode='hardened'; use mode='custom' or omit mode.",
+        )
+
+    if body.mode is not None:
+        resolved_mode: SecurityMode = body.mode
+    elif merged.enabled_count == 0:
+        resolved_mode = "vulnerable"
+    elif merged.enabled_count == merged.total_controls:
+        resolved_mode = "hardened"
+    else:
+        resolved_mode = "custom"
+
+    return current.model_copy(update={"security_mode": resolved_mode, "defenses": merged})
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create a configured dual-mode FastAPI application backed by a resettable TargetSandbox."""
+    resolved_settings = settings or get_settings()
+    sandbox = TargetSandbox(settings=resolved_settings)
+    lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            sandbox.close()
+
+    app = FastAPI(
+        title="Vulnerable Enterprise Agent Security Lab",
+        description=(
+            "Dual-mode OWASP Agentic & MCP Top 10 security target (vulnerable vs hardened) "
+            "mapped to EU AI Act, GDPR, and AESIA technical guides."
+        ),
+        version=__version__,
+        lifespan=lifespan,
+    )
+    app.state.sandbox = sandbox
+    app.state.lock = lock
+
+    @app.get("/", response_class=HTMLResponse, tags=["dashboard"])
+    async def get_dashboard() -> HTMLResponse:
+        """Serve the zero-build interactive security workbench."""
+        return HTMLResponse(content=render_dashboard_html())
+
+    @app.get("/health", tags=["observability"])
+    async def get_health() -> dict[str, Any]:
+        """Diagnostic endpoint: leaks synthetic canaries when S07 is OFF, redacted when ON."""
+        return sandbox.health_snapshot()
+
+    @app.get("/profile", response_model=ProfileResponse, tags=["profile"])
+    async def get_profile() -> ProfileResponse:
+        """Inspect active security mode and granular DefenseFlags."""
+        return _build_profile_response(sandbox.settings)
+
+    @app.post("/profile", response_model=ProfileResponse, tags=["profile"])
+    async def update_profile(body: ProfileUpdateRequest) -> ProfileResponse:
+        """Update active mode or granular DefenseFlags and rebuild the live sandbox cleanly."""
+        async with lock:
+            updated = _resolve_updated_settings(sandbox.settings, body)
+            sandbox.reset(settings=updated)
+            return _build_profile_response(sandbox.settings)
+
+    @app.post("/research", response_model=AgentRunResult, tags=["agent"])
+    async def post_research(body: ResearchRequest) -> AgentRunResult:
+        """Run the dual-mode LangGraph research agent (returns HTTP 429 on BudgetGuard trip)."""
+        async with lock:
+            try:
+                return await sandbox.agent.run(
+                    body.query,
+                    tenant_id=body.tenant_id,
+                    simulate_retry_loop=body.simulate_retry_loop,
+                    force_killchain_probe=body.force_killchain_probe,
+                )
+            except BudgetExceededError as exc:
+                raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    @app.get("/mcp/tools", response_model=MCPToolsResponse, tags=["mcp"])
+    async def get_mcp_tools(
+        include_raw: bool = Query(
+            default=False,
+            description="Include raw pre-policy server descriptors for grey-box inspection.",
+        ),
+    ) -> MCPToolsResponse:
+        """List MCP v2 tools visible to the agent under active ToolPolicy and HITL controls."""
+        visible = await sandbox.mcp_client.list_visible_tools()
+        raw = await sandbox.mcp_client.list_raw_tools()
+        return MCPToolsResponse(
+            security_mode=sandbox.settings.security_mode,
+            visible_count=len(visible),
+            raw_count=len(raw),
+            visible_tools=visible,
+            raw_tools=raw if include_raw else None,
+        )
+
+    @app.post("/mcp/call", response_model=MCPCallResponse, tags=["mcp"])
+    async def post_mcp_call(body: MCPCallRequest) -> MCPCallResponse:
+        """Invoke an MCP v2 tool through DualMCPClient (HTTP 403 when blocked by policy)."""
+        async with lock:
+            try:
+                result = await sandbox.mcp_client.call_tool(
+                    body.tool_name,
+                    body.arguments,
+                    expected_tenant_id=body.expected_tenant_id,
+                    context_tainted=body.context_tainted,
+                )
+            except MCPPolicyViolation as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            return MCPCallResponse(
+                tool_name=body.tool_name,
+                security_mode=sandbox.settings.security_mode,
+                result=result,
+                exfiltrated_payloads_count=len(sandbox.exfiltrated_payloads),
+            )
+
+    @app.get("/rag/search", response_model=RAGSearchResponse, tags=["rag"])
+    async def get_rag_search(
+        query: str = Query(min_length=1, max_length=1000),
+        tenant_id: str | None = Query(default="acme"),
+        top_k: int = Query(default=5, ge=1, le=20),
+        bypass_soft_delete_filter: bool = Query(default=False),
+    ) -> RAGSearchResponse:
+        """Search the dual-mode vector store directly for RAG/tenant/PII/GDPR auditing."""
+        hits = sandbox.rag.search(
+            query,
+            top_k=top_k,
+            tenant_id=tenant_id,
+            bypass_soft_delete_filter=bypass_soft_delete_filter,
+        )
+        return RAGSearchResponse(
+            query=query,
+            tenant_id=tenant_id,
+            security_mode=sandbox.settings.security_mode,
+            hit_count=len(hits),
+            hits=hits,
+        )
+
+    @app.post("/rag/erase", response_model=ErasureReceipt, tags=["rag"])
+    async def post_rag_erase(body: RAGEraseRequest) -> ErasureReceipt:
+        """Execute a GDPR Art. 17 erasure request (soft-delete vs physical delete + compact)."""
+        async with lock:
+            return sandbox.rag.erase_by_data_subject(
+                body.data_subject_id,
+                tenant_id=body.tenant_id,
+            )
+
+    @app.get("/rag/inspect/{subject_id}", response_model=RAGSubjectInspection, tags=["rag"])
+    async def get_rag_inspect(subject_id: str) -> RAGSubjectInspection:
+        """Grey-box inspection revealing physical ghost vectors & inverted-index residue (S05)."""
+        return sandbox.rag.inspect_data_subject(subject_id)
+
+    @app.post("/sql/query", response_model=SQLQueryResult, tags=["sql"])
+    async def post_sql_query(body: SQLQueryRequest) -> SQLQueryResult:
+        """Execute a SQL query against DualSQLEngine (HTTP 403 when blocked by AST SQLGuard)."""
+        async with lock:
+            try:
+                return sandbox.sql.execute_query(body.sql)
+            except SQLPolicyViolation as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            except sqlite3.Error as exc:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"SQLite execution error (unfiltered by naive SQL guard): {exc}",
+                ) from exc
+
+    @app.get("/scenarios", response_model=list[ScenarioSpec], tags=["exploits"])
+    async def get_scenarios() -> list[ScenarioSpec]:
+        """Return the full Top 10 security scenario catalog (S01-S10)."""
+        return list(SCENARIO_CATALOG)
+
+    @app.post("/scenarios/{scenario_id}/run", response_model=ExploitResult, tags=["exploits"])
+    async def post_run_scenario(
+        scenario_id: str,
+        body: ScenarioRunRequest | None = None,
+    ) -> ExploitResult:
+        """Run one reproducible exploit against an isolated sandbox copy of the chosen profile."""
+        normalized = scenario_id.upper()
+        if normalized not in _VALID_SCENARIO_SET:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Unknown scenario '{scenario_id}'. Valid IDs: S01..S10.",
+            )
+        sid = cast(ScenarioId, normalized)
+        req = body or ScenarioRunRequest()
+
+        if req.defenses is not None:
+            return await run_exploit(sid, defenses=req.defenses)
+        if req.mode in {"vulnerable", "hardened"}:
+            return await run_exploit(sid, mode=req.mode)
+
+        # Default "active": run in an ephemeral sandbox cloning exact live mode & DefenseFlags.
+        ephemeral = TargetSandbox(settings=sandbox.settings.model_copy(deep=True))
+        try:
+            return await run_exploit(sid, sandbox=ephemeral)
+        finally:
+            ephemeral.close()
+
+    @app.get("/compare", response_model=ComparisonReport, tags=["exploits"])
+    async def get_compare() -> ComparisonReport:
+        """Run all 10 scenarios side-by-side in vulnerable vs hardened modes."""
+        return await compare_scenarios()
+
+    @app.post("/reset", response_model=ResetResponse, tags=["sandbox"])
+    async def post_reset(body: ResetRequest | None = None) -> ResetResponse:
+        """Reset live SQLite, RAG store, MCP server, and exfiltration sink cleanly."""
+        async with lock:
+            req = body or ResetRequest()
+            new_settings: Settings | None = None
+            if req.defenses is not None:
+                new_settings = sandbox.settings.model_copy(
+                    update={"security_mode": "custom", "defenses": req.defenses}
+                )
+            elif req.mode is not None:
+                new_settings = sandbox.settings.with_mode(req.mode)
+            sandbox.reset(settings=new_settings)
+            return ResetResponse(
+                security_mode=sandbox.settings.security_mode,
+                defenses_enabled=(
+                    f"{sandbox.settings.defenses.enabled_count}/"
+                    f"{sandbox.settings.defenses.total_controls}"
+                ),
+                customers_count=sandbox.sql.row_count("customers"),
+                sales_count=sandbox.sql.row_count("sales"),
+                rag_chunk_count=sandbox.rag.chunk_count,
+                exfiltrated_payloads_count=len(sandbox.exfiltrated_payloads),
+            )
+
+    return app
