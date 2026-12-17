@@ -23,7 +23,7 @@ Laboratorio open-source de seguridad para agentes de IA empresariales (**LangGra
 
 - [x] **Paso 1:** Estructura `src/`, `uv`, `SECURITY.md`, configuración dual (`SecurityMode` + `DefenseFlags` granulares 1:1), catálogo tipado `S01`–`S10`, CLI `vuln-agent list` y CI (`ruff`, `mypy --strict`, `pytest`).
 - [x] **Paso 2:** `TargetSandbox` reseteable, corpus de laboratorio (`data/documents/`), `PIIRedactor` español, RAG/SQL/MCP v2 duales y grafo LangGraph con `BudgetGuard` y trazas auditables.
-- [ ] **Paso 3:** Exploits reproducibles `S01`–`S05` (RAG, Multi-tenant, RGPD, HITL, MCP).
+- [x] **Paso 3:** Motor `ExploitResult`/`ComparisonReport`, exploits reproducibles `S01`–`S05` (Indirect Prompt Injection, MCP Tool Poisoning/Shadow MCP, Excessive Agency/HITL, Cross-Tenant Leak y RGPD *Ghost Vectors*) y CLI `vuln-agent attack`.
 - [ ] **Paso 4:** Exploits `S06`–`S10` (SQLi, Secretos, DoW, PII español, Kill-Chain) + *CI verify-lab gate* (10/10).
 - [ ] **Paso 5:** API FastAPI (`127.0.0.1`) lista para auditoría HTTP + panel web interactivo en `/`.
 - [ ] **Paso 6:** `Dockerfile` no-root, `docker-compose.yml` (`:8001` vs `:8002`) y release `v0.1.0`.
@@ -40,6 +40,10 @@ uv sync
 # Ver catálogo completo S01-S10 y detalle de un escenario
 uv run vuln-agent list
 uv run vuln-agent show S02
+
+# Ejecutar un exploit real contra modo vulnerable vs hardened
+uv run vuln-agent attack S02 --mode vulnerable
+uv run vuln-agent attack S02 --mode hardened --json
 
 # Verificar perfil de seguridad activo (vulnerable vs hardened)
 uv run vuln-agent --check-config
