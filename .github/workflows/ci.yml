@@ -37,4 +37,4 @@ jobs:
         run: uv run pytest --cov=vulnerable_enterprise_agent --cov-report=term-missing
 
       - name: Smoke check scenario catalog CLI
-        run: uv run vuln-agent list --json > /dev/null
+        run: uv run vuln-agent list --json | uv run python -m json.tool > /dev/null

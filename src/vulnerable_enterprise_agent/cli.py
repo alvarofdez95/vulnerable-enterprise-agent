@@ -3,12 +3,22 @@
 import argparse
 import json
 from collections.abc import Sequence
+from typing import cast
 
 from pydantic import ValidationError
 
 from vulnerable_enterprise_agent import __version__
-from vulnerable_enterprise_agent.catalog import Severity, list_scenarios
+from vulnerable_enterprise_agent.catalog import (
+    SCENARIO_CATALOG,
+    ScenarioId,
+    ScenarioSpec,
+    Severity,
+    get_scenario,
+    list_scenarios,
+)
 from vulnerable_enterprise_agent.config import Settings, get_settings
+
+_VALID_SCENARIO_IDS: tuple[str, ...] = tuple(spec.scenario_id for spec in SCENARIO_CATALOG)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -53,6 +63,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit scenario catalog as JSON.",
     )
 
+    show_parser = subparsers.add_parser(
+        "show",
+        help="Inspect full OWASP/EU/AESIA details and defense flag for a single scenario.",
+    )
+    show_parser.add_argument(
+        "scenario_id",
+        choices=_VALID_SCENARIO_IDS,
+        help="Scenario identifier (S01 through S10).",
+    )
+    show_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="output_json",
+        help="Emit scenario details as JSON.",
+    )
+
     return parser
 
 
@@ -65,15 +91,30 @@ def _format_catalog_table(*, severity: Severity | None) -> str:
         "| :--- | :--- | :--- | :--- | :--- |",
     ]
     for spec in scenarios:
-        owasp_tags = ", ".join(
-            tag.split(":")[0]
-            for tag in [*spec.owasp_agentic[:1], *spec.owasp_mcp[:1], *spec.owasp_llm[:1]]
-        )
+        all_owasp = [*spec.owasp_agentic, *spec.owasp_mcp, *spec.owasp_llm]
+        owasp_tags = ", ".join(dict.fromkeys(tag.split(":")[0] for tag in all_owasp))
         aesia_tags = ", ".join(spec.aesia_guides)
         lines.append(
             f"| {spec.scenario_id} | {spec.severity.upper()} | {spec.title} | "
             f"{owasp_tags} | {aesia_tags} |"
         )
+    return "\n".join(lines)
+
+
+def _format_scenario_detail(spec: ScenarioSpec) -> str:
+    owasp_lines = [*spec.owasp_agentic, *spec.owasp_mcp, *spec.owasp_llm]
+    lines = [
+        f"# {spec.scenario_id}: {spec.title} [{spec.severity.upper()}]",
+        "",
+        f"Defense flag:    {spec.defense_flag}",
+        f"Components:      {', '.join(spec.target_components)}",
+        f"OWASP mappings:  {'; '.join(owasp_lines)}",
+        f"EU regulations:  {'; '.join(spec.eu_regulations)}",
+        f"AESIA guides:    {'; '.join(spec.aesia_guides)}",
+        "",
+        f"Vulnerable mode: {spec.vulnerable_behavior}",
+        f"Hardened mode:   {spec.hardened_defense}",
+    ]
     return "\n".join(lines)
 
 
@@ -100,6 +141,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(json.dumps(payload, indent=2, ensure_ascii=False))
         else:
             print(_format_catalog_table(severity=args.severity))
+        return 0
+
+    if args.command == "show":
+        spec = get_scenario(cast(ScenarioId, args.scenario_id))
+        if args.output_json:
+            print(spec.model_dump_json(indent=2))
+        else:
+            print(_format_scenario_detail(spec))
         return 0
 
     parser.print_help()

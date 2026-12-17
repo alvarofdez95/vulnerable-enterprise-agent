@@ -27,6 +27,7 @@ def test_cli_list_outputs_table_and_filtered_json(
     assert table_code == 0
     assert "Vulnerable Enterprise Agent Catalog (10 scenarios)" in table_out
     assert "S01" in table_out
+    assert "MCP09" in table_out
     assert "S10" in table_out
 
     json_code = main(["list", "--severity", "critical", "--json"])
@@ -35,6 +36,23 @@ def test_cli_list_outputs_table_and_filtered_json(
     payload = json.loads(json_out)
     assert len(payload) > 0
     assert all(item["severity"] == "critical" for item in payload)
+
+
+def test_cli_show_outputs_detail_text_and_json(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    text_code = main(["show", "S02"])
+    text_out = capsys.readouterr().out
+    assert text_code == 0
+    assert "S02: MCP Tool Poisoning & Shadow MCP Server" in text_out
+    assert "enforce_mcp_allowlist_and_poison_scan" in text_out
+    assert "MCP09" in text_out
+
+    json_code = main(["show", "S09", "--json"])
+    json_out = json.loads(capsys.readouterr().out)
+    assert json_code == 0
+    assert json_out["scenario_id"] == "S09"
+    assert json_out["defense_flag"] == "redact_spanish_pii"
 
 
 def test_cli_check_config_supports_mode_override_and_handles_errors(

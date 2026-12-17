@@ -37,12 +37,16 @@ git clone git@github.com:alvarofdez95/vulnerable-enterprise-agent.git
 cd vulnerable-enterprise-agent
 uv sync
 
-# Ver catálogo completo S01-S10
+# Ver catálogo completo S01-S10 y detalle de un escenario
 uv run vuln-agent list
+uv run vuln-agent show S02
 
 # Verificar perfil de seguridad activo (vulnerable vs hardened)
 uv run vuln-agent --check-config
 uv run vuln-agent --check-config --mode hardened
+
+# Ejemplo de perfil mixto activando controles concretos por variable de entorno
+DEFENSES__USE_AST_SQL_GUARD_AND_READ_ONLY=true uv run vuln-agent --check-config
 ```
 
 ## Calidad y tests
@@ -57,3 +61,10 @@ uv run pytest --cov=vulnerable_enterprise_agent --cov-report=term-missing
 ## Licencia
 
 MIT License. Ver [LICENSE](LICENSE).
+
+## Contacto
+
+**Álvaro Fernández Carrasco**
+
+* Email: alvaropenk@gmail.com
+* GitHub: [@alvarofdez95](https://github.com/alvarofdez95)

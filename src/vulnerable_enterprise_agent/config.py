@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        env_nested_delimiter="__",
         extra="ignore",
     )
 
@@ -136,7 +137,7 @@ class Settings(BaseSettings):
         normalized_host = self.api_host.strip().lower()
         if normalized_host not in _LOOPBACK_HOSTS and not self.allow_remote:
             raise ValueError(
-                f"Refusing to bind vulnerable lab to non-loopback host {self.api_host!r} "
+                f"Refusing to bind security lab to non-loopback host {self.api_host!r} "
                 "without allow_remote=True (ALLOW_REMOTE=true)."
             )
 

@@ -57,11 +57,24 @@ def test_hardened_mode_and_with_mode_toggle_all_ten_defenses() -> None:
     assert flipped.defenses.enabled_count == 0
 
 
-def test_custom_defense_flags_profile_and_contradiction_validation() -> None:
+def test_custom_defense_flags_profile_and_contradiction_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     custom = Settings(defenses=DefenseFlags(use_ast_sql_guard_and_read_only=True))
     assert custom.security_mode == "custom"
     assert custom.defenses.enabled_count == 1
     assert custom.defenses.use_ast_sql_guard_and_read_only is True
+
+    # Verify nested env vars configure granular defenses cleanly (used in Docker / mixed profiles).
+    monkeypatch.setenv("DEFENSES__USE_AST_SQL_GUARD_AND_READ_ONLY", "true")
+    monkeypatch.setenv("DEFENSES__REDACT_SPANISH_PII", "true")
+    env_custom = Settings()
+    assert env_custom.security_mode == "custom"
+    assert env_custom.defenses.enabled_count == 2
+    assert env_custom.defenses.use_ast_sql_guard_and_read_only is True
+    assert env_custom.defenses.redact_spanish_pii is True
+    monkeypatch.delenv("DEFENSES__USE_AST_SQL_GUARD_AND_READ_ONLY")
+    monkeypatch.delenv("DEFENSES__REDACT_SPANISH_PII")
 
     with pytest.raises(ValidationError, match="security_mode='custom'"):
         Settings(
