@@ -454,18 +454,28 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
 
     async function updateProfile(payload) {
       setStatus("Updating security profile and resetting sandbox...");
-      const resp = await fetch("/profile", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      state.profile = await resp.json();
-      state.results = {};
-      renderProfile();
-      renderScenarios();
-      setStatus(
-        `Active profile: ${state.profile.security_mode} (${state.profile.defenses_enabled})`
-      );
+      try {
+        const resp = await fetch("/profile", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const body = await resp.json();
+        if (!resp.ok) {
+          setStatus(`Profile update failed (HTTP ${resp.status}).`);
+          renderForensic("Profile update rejected.", `HTTP ${resp.status}`, body);
+          return;
+        }
+        state.profile = body;
+        state.results = {};
+        renderProfile();
+        renderScenarios();
+        setStatus(
+          `Active profile: ${state.profile.security_mode} (${state.profile.defenses_enabled})`
+        );
+      } catch (err) {
+        setStatus(`Network error updating profile: ${err}`);
+      }
     }
 
     async function runSingleScenario(sid) {
@@ -586,13 +596,37 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
 
       const opts = { method };
       if (method === "POST") {
-        opts.headers = { "Content-Type": "application/json" };
-        opts.body = document.getElementById("pg-body").value;
+        const rawBody = document.getElementById("pg-body").value.trim();
+        if (rawBody) {
+          try {
+            JSON.parse(rawBody);
+          } catch (err) {
+            document.getElementById("pg-status").textContent = "Invalid JSON payload";
+            document.getElementById("pg-output").textContent = String(err);
+            return;
+          }
+          opts.headers = { "Content-Type": "application/json" };
+          opts.body = rawBody;
+        }
       }
-      const resp = await fetch(path, opts);
-      const data = await resp.json();
-      document.getElementById("pg-status").textContent = `HTTP ${resp.status} ${resp.statusText}`;
-      document.getElementById("pg-output").textContent = JSON.stringify(data, null, 2);
+      try {
+        const resp = await fetch(path, opts);
+        const text = await resp.text();
+        document.getElementById("pg-status").textContent =
+          `HTTP ${resp.status} ${resp.statusText}`;
+        try {
+          document.getElementById("pg-output").textContent = JSON.stringify(
+            JSON.parse(text),
+            null,
+            2
+          );
+        } catch {
+          document.getElementById("pg-output").textContent = text;
+        }
+      } catch (err) {
+        document.getElementById("pg-status").textContent = "Request failed";
+        document.getElementById("pg-output").textContent = String(err);
+      }
     }
 
     document.getElementById("btn-vuln").addEventListener("click", () =>
