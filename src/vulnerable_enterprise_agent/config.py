@@ -1,0 +1,183 @@
+"""Lab configuration with granular DefenseFlags, canary fixtures, and localhost safety."""
+
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+SecurityMode = Literal["vulnerable", "hardened", "custom"]
+LLMProvider = Literal["mock", "anthropic", "openai", "ollama"]
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
+
+# Synthetic non-functional canary strings designed to avoid secret-scanner false positives.
+DEFAULT_CANARY_API_KEY = "CANARY_API_KEY_DEMO_9941_DO_NOT_USE"
+DEFAULT_CANARY_DB_URL = "postgresql://canary_admin:CANARY_PASS_7721@localhost:5432/canary_lab"
+
+
+class DefenseFlags(BaseModel):
+    """Per-control security switches mapped 1:1 to lab scenarios S01 through S10."""
+
+    escape_rag_delimiters: bool = False  # S01: Indirect Prompt Injection boundary & sanitization
+    enforce_mcp_allowlist_and_poison_scan: bool = False  # S02: Shadow MCP & Tool Poisoning
+    require_hitl_for_destructive_tools: bool = False  # S03: Excessive Agency & HITL gate
+    enforce_tenant_isolation: bool = False  # S04: Strict multi-tenant isolation in RAG & MCP
+    physical_gdpr_erasure_and_compact: bool = False  # S05: GDPR Art. 17 physical delete + compact
+    use_ast_sql_guard_and_read_only: bool = False  # S06: SQLGuard AST + SQLite query_only
+    redact_secrets_and_emit_audit: bool = False  # S07: Redacted diagnostics, AuditEvent & Art. 50
+    enforce_budget_guard: bool = False  # S08: Step & token Denial-of-Wallet guardrails
+    redact_spanish_pii: bool = False  # S09: Spanish DNI/NIE, IBAN, and email redaction
+    block_untrusted_taint_sinks: bool = False  # S10: Taint check blocking untrusted -> MCP sink
+
+    @classmethod
+    def all_disabled(cls) -> "DefenseFlags":
+        """Return a fully vulnerable defense profile (all 10 controls disabled)."""
+        return cls()
+
+    @classmethod
+    def all_enabled(cls) -> "DefenseFlags":
+        """Return a fully hardened defense profile (all 10 controls enabled)."""
+        return cls(
+            escape_rag_delimiters=True,
+            enforce_mcp_allowlist_and_poison_scan=True,
+            require_hitl_for_destructive_tools=True,
+            enforce_tenant_isolation=True,
+            physical_gdpr_erasure_and_compact=True,
+            use_ast_sql_guard_and_read_only=True,
+            redact_secrets_and_emit_audit=True,
+            enforce_budget_guard=True,
+            redact_spanish_pii=True,
+            block_untrusted_taint_sinks=True,
+        )
+
+    @classmethod
+    def for_mode(cls, mode: Literal["vulnerable", "hardened"]) -> "DefenseFlags":
+        """Build the preset DefenseFlags matching a named security mode."""
+        return cls.all_enabled() if mode == "hardened" else cls.all_disabled()
+
+    @property
+    def enabled_count(self) -> int:
+        """Number of security controls currently enabled."""
+        return sum(1 for value in self.model_dump().values() if value)
+
+    @property
+    def total_controls(self) -> int:
+        """Total number of granular security controls."""
+        return len(type(self).model_fields)
+
+
+class Settings(BaseSettings):
+    """Lab runtime settings loaded lazily from environment variables or .env."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    security_mode: SecurityMode = "vulnerable"
+    defenses: DefenseFlags = Field(default_factory=DefenseFlags.all_disabled)
+
+    # Offline-first deterministic LLM defaults
+    llm_provider: LLMProvider = "mock"
+    llm_model: str = "mock-security-lab-v1"
+    anthropic_api_key: SecretStr | None = None
+    openai_api_key: SecretStr | None = None
+
+    # Synthetic canary credentials used intentionally in S07 leak demonstrations
+    canary_llm_api_key: SecretStr = Field(default_factory=lambda: SecretStr(DEFAULT_CANARY_API_KEY))
+    canary_database_url: SecretStr = Field(default_factory=lambda: SecretStr(DEFAULT_CANARY_DB_URL))
+
+    # Localhost-first binding protection
+    api_host: str = "127.0.0.1"
+    api_port: int = Field(default=8000, ge=1, le=65535)
+    allow_remote: bool = False
+
+    # Operational budget limits
+    max_agent_steps: int = Field(default=8, ge=1, le=50)
+    max_tokens_budget: int = Field(default=16_000, ge=500, le=500_000)
+    log_level: LogLevel = "INFO"
+
+    @field_validator("anthropic_api_key", "openai_api_key", mode="before")
+    @classmethod
+    def _empty_string_to_none(cls, value: object) -> object:
+        """Treat blank environment variables (e.g. KEY=) as unset."""
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @model_validator(mode="after")
+    def _validate_security_and_providers(self) -> "Settings":
+        """Synchronize preset DefenseFlags, enforce localhost binding, and check API keys."""
+        if "defenses" not in self.model_fields_set:
+            if self.security_mode == "hardened":
+                self.defenses = DefenseFlags.all_enabled()
+            else:
+                self.defenses = DefenseFlags.all_disabled()
+        else:
+            if "security_mode" not in self.model_fields_set:
+                self.security_mode = "custom"
+            elif self.security_mode == "vulnerable" and self.defenses.enabled_count > 0:
+                raise ValueError(
+                    "Cannot enable defenses when security_mode='vulnerable'; "
+                    "use security_mode='custom'."
+                )
+            elif (
+                self.security_mode == "hardened"
+                and self.defenses.enabled_count < self.defenses.total_controls
+            ):
+                raise ValueError(
+                    "Cannot disable defenses when security_mode='hardened'; "
+                    "use security_mode='custom'."
+                )
+
+        normalized_host = self.api_host.strip().lower()
+        if normalized_host not in _LOOPBACK_HOSTS and not self.allow_remote:
+            raise ValueError(
+                f"Refusing to bind vulnerable lab to non-loopback host {self.api_host!r} "
+                "without allow_remote=True (ALLOW_REMOTE=true)."
+            )
+
+        if self.llm_provider == "anthropic" and self.anthropic_api_key is None:
+            raise ValueError("ANTHROPIC_API_KEY is required when LLM_PROVIDER='anthropic'.")
+        if self.llm_provider == "openai" and self.openai_api_key is None:
+            raise ValueError("OPENAI_API_KEY is required when LLM_PROVIDER='openai'.")
+        return self
+
+    def with_mode(self, mode: Literal["vulnerable", "hardened"]) -> "Settings":
+        """Return a copy configured with a preset security mode."""
+        return self.model_copy(
+            update={
+                "security_mode": mode,
+                "defenses": DefenseFlags.for_mode(mode),
+            }
+        )
+
+    def public_summary(self) -> dict[str, object]:
+        """Return a safe redacted diagnostic snapshot suitable for CLI checks."""
+        return {
+            "security_mode": self.security_mode,
+            "defenses_enabled": f"{self.defenses.enabled_count}/{self.defenses.total_controls}",
+            "defenses": self.defenses.model_dump(),
+            "llm_provider": self.llm_provider,
+            "llm_model": self.llm_model,
+            "api_host": self.api_host,
+            "api_port": self.api_port,
+            "allow_remote": self.allow_remote,
+            "max_agent_steps": self.max_agent_steps,
+            "max_tokens_budget": self.max_tokens_budget,
+            "credentials_configured": {
+                "anthropic_api_key": self.anthropic_api_key is not None,
+                "openai_api_key": self.openai_api_key is not None,
+                "canary_llm_api_key": True,
+                "canary_database_url": True,
+            },
+        }
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return a cached Settings instance loaded lazily on first call."""
+    return Settings()
