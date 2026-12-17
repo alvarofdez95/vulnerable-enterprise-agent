@@ -55,6 +55,22 @@ def test_cli_show_outputs_detail_text_and_json(
     assert json_out["defense_flag"] == "redact_spanish_pii"
 
 
+def test_cli_attack_runs_exploit_in_vulnerable_and_hardened_modes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    vuln_code = main(["attack", "S02", "--mode", "vulnerable"])
+    vuln_out = capsys.readouterr().out
+    assert vuln_code == 0
+    assert "[EXPLOITED] S02:" in vuln_out
+
+    hard_code = main(["attack", "S02", "--mode", "hardened", "--json"])
+    hard_payload = json.loads(capsys.readouterr().out)
+    assert hard_code == 0
+    assert hard_payload["scenario_id"] == "S02"
+    assert hard_payload["status"] == "BLOCKED"
+    assert hard_payload["mitigating_control"] is not None
+
+
 def test_cli_check_config_supports_mode_override_and_handles_errors(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

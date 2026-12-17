@@ -1,9 +1,10 @@
 """Command-line interface for Vulnerable Enterprise Agent."""
 
 import argparse
+import asyncio
 import json
 from collections.abc import Sequence
-from typing import cast
+from typing import Literal, cast
 
 from pydantic import ValidationError
 
@@ -17,6 +18,7 @@ from vulnerable_enterprise_agent.catalog import (
     list_scenarios,
 )
 from vulnerable_enterprise_agent.config import Settings, get_settings
+from vulnerable_enterprise_agent.exploits import implemented_scenario_ids, run_exploit
 
 _VALID_SCENARIO_IDS: tuple[str, ...] = tuple(spec.scenario_id for spec in SCENARIO_CATALOG)
 
@@ -77,6 +79,29 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         dest="output_json",
         help="Emit scenario details as JSON.",
+    )
+
+    attack_parser = subparsers.add_parser(
+        "attack",
+        help="Execute a reproducible security exploit against vulnerable or hardened mode.",
+    )
+    attack_parser.add_argument(
+        "scenario_id",
+        choices=tuple(implemented_scenario_ids()),
+        help="Implemented scenario identifier to execute.",
+    )
+    attack_parser.add_argument(
+        "--mode",
+        choices=("vulnerable", "hardened"),
+        default="vulnerable",
+        dest="attack_mode",
+        help="Target security profile to attack (default: vulnerable).",
+    )
+    attack_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="output_json",
+        help="Emit full forensic ExploitResult as JSON.",
     )
 
     return parser
@@ -149,6 +174,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(spec.model_dump_json(indent=2))
         else:
             print(_format_scenario_detail(spec))
+        return 0
+
+    if args.command == "attack":
+        mode = cast(Literal["vulnerable", "hardened"], args.attack_mode)
+        result = asyncio.run(run_exploit(cast(ScenarioId, args.scenario_id), mode=mode))
+        if args.output_json:
+            print(result.model_dump_json(indent=2))
+        else:
+            print(result.to_markdown())
         return 0
 
     parser.print_help()
