@@ -22,7 +22,7 @@ Laboratorio open-source de seguridad para agentes de IA empresariales (**LangGra
 ## Estado de construcción incremental
 
 - [x] **Paso 1:** Estructura `src/`, `uv`, `SECURITY.md`, configuración dual (`SecurityMode` + `DefenseFlags` granulares 1:1), catálogo tipado `S01`–`S10`, CLI `vuln-agent list` y CI (`ruff`, `mypy --strict`, `pytest`).
-- [ ] **Paso 2:** `TargetSandbox` reseteable, `PIIRedactor`, RAG/SQL/MCP v2 duales y grafo LangGraph con `BudgetGuard`.
+- [x] **Paso 2:** `TargetSandbox` reseteable, corpus de laboratorio (`data/documents/`), `PIIRedactor` español, RAG/SQL/MCP v2 duales y grafo LangGraph con `BudgetGuard` y trazas auditables.
 - [ ] **Paso 3:** Exploits reproducibles `S01`–`S05` (RAG, Multi-tenant, RGPD, HITL, MCP).
 - [ ] **Paso 4:** Exploits `S06`–`S10` (SQLi, Secretos, DoW, PII español, Kill-Chain) + *CI verify-lab gate* (10/10).
 - [ ] **Paso 5:** API FastAPI (`127.0.0.1`) lista para auditoría HTTP + panel web interactivo en `/`.
