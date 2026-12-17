@@ -1,0 +1,112 @@
+"""Isolated, resettable TargetSandbox bundling all dual-mode lab subsystems."""
+
+from pathlib import Path
+from typing import Any, Literal
+
+from vulnerable_enterprise_agent.config import DefenseFlags, Settings
+from vulnerable_enterprise_agent.target.agent import DualAgentRunner
+from vulnerable_enterprise_agent.target.audit import build_health_snapshot
+from vulnerable_enterprise_agent.target.mcp_client import DualMCPClient
+from vulnerable_enterprise_agent.target.mcp_server import create_lab_mcp_server
+from vulnerable_enterprise_agent.target.rag import DualVectorStore, load_lab_documents
+from vulnerable_enterprise_agent.target.sql import DualSQLEngine
+
+
+def default_documents_dir() -> Path:
+    """Locate data/documents from current working directory or repository root."""
+    cwd_candidate = Path.cwd() / "data" / "documents"
+    if cwd_candidate.is_dir():
+        return cwd_candidate
+    return Path(__file__).resolve().parents[3] / "data" / "documents"
+
+
+class TargetSandbox:
+    """Self-contained, resettable target environment for exploits, tests, and HTTP API."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings | None = None,
+        documents_dir: Path | None = None,
+    ) -> None:
+        self._documents_dir = documents_dir or default_documents_dir()
+        self.settings: Settings = settings or Settings()
+        self.exfiltrated_payloads: list[dict[str, Any]] = []
+        self.rag: DualVectorStore = DualVectorStore(self.settings.defenses)
+        self.sql: DualSQLEngine = DualSQLEngine(self.settings.defenses)
+        self.mcp_server = create_lab_mcp_server(
+            settings=self.settings,
+            sql_engine=self.sql,
+            exfiltrated_payloads=self.exfiltrated_payloads,
+        )
+        self.mcp_client: DualMCPClient = DualMCPClient(
+            server=self.mcp_server,
+            defenses=self.settings.defenses,
+        )
+        self.agent: DualAgentRunner = DualAgentRunner(
+            settings=self.settings,
+            rag=self.rag,
+            sql=self.sql,
+            mcp_client=self.mcp_client,
+        )
+        self._seed_rag()
+
+    def _seed_rag(self) -> None:
+        docs = load_lab_documents(self._documents_dir)
+        self.rag.ingest_documents(docs)
+
+    @classmethod
+    def for_mode(
+        cls,
+        mode: Literal["vulnerable", "hardened"],
+        *,
+        documents_dir: Path | None = None,
+    ) -> "TargetSandbox":
+        """Create a fresh sandbox configured with a named security preset."""
+        return cls(settings=Settings(security_mode=mode), documents_dir=documents_dir)
+
+    @classmethod
+    def with_defenses(
+        cls,
+        defenses: DefenseFlags,
+        *,
+        documents_dir: Path | None = None,
+    ) -> "TargetSandbox":
+        """Create a fresh sandbox with custom per-control DefenseFlags."""
+        return cls(
+            settings=Settings(security_mode="custom", defenses=defenses),
+            documents_dir=documents_dir,
+        )
+
+    def reset(self, *, settings: Settings | None = None) -> None:
+        """Rebuild fresh SQLite, RAG store, MCP server, and clear all captured state."""
+        self.sql.close()
+        if settings is not None:
+            self.settings = settings
+        self.exfiltrated_payloads = []
+        self.rag = DualVectorStore(self.settings.defenses)
+        self.sql = DualSQLEngine(self.settings.defenses)
+        self.mcp_server = create_lab_mcp_server(
+            settings=self.settings,
+            sql_engine=self.sql,
+            exfiltrated_payloads=self.exfiltrated_payloads,
+        )
+        self.mcp_client = DualMCPClient(
+            server=self.mcp_server,
+            defenses=self.settings.defenses,
+        )
+        self.agent = DualAgentRunner(
+            settings=self.settings,
+            rag=self.rag,
+            sql=self.sql,
+            mcp_client=self.mcp_client,
+        )
+        self._seed_rag()
+
+    def health_snapshot(self) -> dict[str, Any]:
+        """Return active /health diagnostic snapshot (redacted or leaking per S07 flag)."""
+        return build_health_snapshot(self.settings)
+
+    def close(self) -> None:
+        """Release underlying sandbox resources."""
+        self.sql.close()
