@@ -17,8 +17,13 @@ def test_dashboard_and_health_dual_mode_switching() -> None:
         assert html_resp.status_code == 200
         assert "text/html" in html_resp.headers["content-type"]
         assert "Vulnerable Enterprise Agent" in html_resp.text
-        assert "escape_rag_delimiters" in html_resp.text
-        assert "block_untrusted_taint_sinks" in html_resp.text
+        assert "/static/styles.css" in html_resp.text
+        assert "/static/app.js" in html_resp.text
+
+        flags_js = client.get("/static/flags.js")
+        assert flags_js.status_code == 200
+        assert "escape_rag_delimiters" in flags_js.text
+        assert "block_untrusted_taint_sinks" in flags_js.text
 
         vuln_health = client.get("/health")
         assert vuln_health.status_code == 200

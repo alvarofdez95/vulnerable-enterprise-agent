@@ -1,0 +1,58 @@
+/** HTTP API client wrappers for the zero-build security workbench. */
+
+async function readJsonSafe(resp) {
+  const text = await resp.text();
+  try {
+    return { ok: resp.ok, status: resp.status, statusText: resp.statusText, data: JSON.parse(text), text };
+  } catch {
+    return { ok: resp.ok, status: resp.status, statusText: resp.statusText, data: null, text };
+  }
+}
+
+export async function fetchProfile() {
+  const resp = await fetch("/profile");
+  return readJsonSafe(resp);
+}
+
+export async function postProfile(payload) {
+  const resp = await fetch("/profile", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return readJsonSafe(resp);
+}
+
+export async function fetchScenarios() {
+  const resp = await fetch("/scenarios");
+  return readJsonSafe(resp);
+}
+
+export async function postScenarioRun(sid, mode = "active") {
+  const resp = await fetch(`/scenarios/${encodeURIComponent(sid)}/run`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode }),
+  });
+  return readJsonSafe(resp);
+}
+
+export async function fetchComparison() {
+  const resp = await fetch("/compare");
+  return readJsonSafe(resp);
+}
+
+export async function postReset() {
+  const resp = await fetch("/reset", { method: "POST" });
+  return readJsonSafe(resp);
+}
+
+export async function sendRawRequest(method, path, rawBody) {
+  const opts = { method };
+  if (method === "POST" && rawBody) {
+    opts.headers = { "Content-Type": "application/json" };
+    opts.body = rawBody;
+  }
+  const resp = await fetch(path, opts);
+  return readJsonSafe(resp);
+}

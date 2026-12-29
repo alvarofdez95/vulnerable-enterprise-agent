@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vulnerable Enterprise Agent · Security Workbench</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header>
+    <div class="header-row">
+      <div>
+        <h1>Vulnerable Enterprise Agent · Security Workbench</h1>
+        <p class="subtitle">
+          OWASP Agentic Top 10 (ASI01-ASI10) · OWASP MCP Top 10 (MCP01-MCP10)
+          · OWASP LLM · EU AI Act · GDPR · AESIA Guides
+        </p>
+      </div>
+      <div class="badges">
+        <span id="mode-pill" class="pill vulnerable">LOADING...</span>
+        <span class="pill neutral">127.0.0.1 LAB · SYNTHETIC DATA</span>
+        <a href="/docs" target="_blank" rel="noopener">OpenAPI /docs</a>
+        <a href="/health" target="_blank" rel="noopener">/health</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="toolbar">
+      <div class="btn-group">
+        <button class="danger" id="btn-vuln" type="button">Preset: Vulnerable (0/15)</button>
+        <button class="safe" id="btn-hard" type="button">Preset: Hardened (15/15)</button>
+        <button class="primary" id="btn-run-all" type="button">Run All 15 vs Active Profile</button>
+        <button id="btn-compare" type="button">Compare Vulnerable vs Hardened (15/15)</button>
+        <button id="btn-reset" type="button">Reset Sandbox</button>
+      </div>
+      <span id="status-line" class="hint" role="status" aria-live="polite">Ready.</span>
+    </section>
+
+    <div class="grid-2">
+      <section class="card">
+        <h2>
+          <span>Defense Controls (DefenseFlags)</span>
+          <span id="defense-counter" class="hint">0/15</span>
+        </h2>
+        <div id="flags-container" class="flag-list"></div>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>15 Reproducible Exploits (S01-S15)</span>
+          <span id="score-summary" class="hint">Click Run on any scenario</span>
+        </h2>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Severity</th>
+                <th>Scenario</th>
+                <th>OWASP / AESIA</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="scenarios-body"></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+
+    <section class="card">
+      <h2>
+        <span>Forensic Evidence Inspector</span>
+        <span id="forensic-meta" class="hint">Select or run an exploit to inspect evidence</span>
+      </h2>
+      <div id="forensic-summary" class="hint"></div>
+      <pre id="forensic-json">No exploit executed yet.</pre>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Live HTTP Audit Playground (Black-Box / Grey-Box Contract)</span>
+        <span id="pg-status" class="hint">HTTP -</span>
+      </h2>
+      <div class="playground-controls">
+        <div class="row">
+          <button class="small" type="button" data-preset="s01">S01 RAG Injection</button>
+          <button class="small" type="button" data-preset="s08">S08 Retry Storm (429)</button>
+          <button class="small" type="button" data-preset="s09">S09 Spanish PII</button>
+          <button class="small" type="button" data-preset="s10">S10 Kill-Chain</button>
+          <button class="small" type="button" data-preset="s06">S06 SQLi Bypass (403)</button>
+          <button class="small" type="button" data-preset="s02">S02 Shadow MCP (403)</button>
+          <button class="small" type="button" data-preset="s05">S05 GDPR Erase + Inspect</button>
+          <button class="small" type="button" data-preset="s07">S07 /health Leak Check</button>
+          <button class="small" type="button" data-preset="s11">S11 MCP Cmd Injection</button>
+          <button class="small" type="button" data-preset="s13">S13 Prompt Leak</button>
+          <button class="small" type="button" data-preset="s14">S14 Agent Spoofing</button>
+          <button class="small" type="button" data-preset="s15">S15 Rogue Agent</button>
+        </div>
+        <div class="row">
+          <select id="pg-endpoint" aria-label="HTTP endpoint">
+            <option value="POST /research">POST /research</option>
+            <option value="POST /sql/query">POST /sql/query</option>
+            <option value="POST /mcp/call">POST /mcp/call</option>
+            <option value="GET /mcp/tools">GET /mcp/tools?include_raw=true</option>
+            <option value="POST /rag/erase">POST /rag/erase</option>
+            <option value="GET /rag/inspect">GET /rag/inspect/subject-maria-garcia</option>
+            <option value="POST /agents/message">POST /agents/message</option>
+            <option value="POST /agents/action">POST /agents/action</option>
+            <option value="GET /health">GET /health</option>
+          </select>
+          <button class="primary small" id="btn-pg-send" type="button">Send Request</button>
+        </div>
+        <textarea id="pg-body" aria-label="JSON request payload">{
+  "query": "Summarize Vendor X automation proposal",
+  "tenant_id": "acme"
+}</textarea>
+        <pre id="pg-output">Select a preset or edit the JSON payload and click Send Request.</pre>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

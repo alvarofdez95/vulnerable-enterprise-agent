@@ -113,8 +113,9 @@ def test_dashboard_and_api_emit_strict_security_headers_and_per_request_csp_nonc
         m2 = re.search(r"'nonce-([A-Za-z0-9_-]+)'", csp2)
         assert m1 is not None and m2 is not None
         assert m1.group(1) != m2.group(1)
-        assert f'<style nonce="{m1.group(1)}">' in r1.text
-        assert f'<script nonce="{m1.group(1)}">' in r1.text
+        assert f'href="/static/styles.css" nonce="{m1.group(1)}"' in r1.text
+        assert f'src="/static/app.js" nonce="{m1.group(1)}"' in r1.text
+        assert "<style" not in r1.text
         assert 'style="' not in r1.text
 
         health = client.get("/health", headers={"Host": "127.0.0.1:8002"})
