@@ -1,23 +1,87 @@
 /** Entry ES module orchestrating the zero-build Vulnerable Enterprise Agent workbench. */
 
 import * as api from "./api.js";
+import { buildPlaygroundCurl, buildScenarioCurl, copyTextToClipboard } from "./curl.js";
 import { PRESETS } from "./flags.js";
-import { renderForensicView, renderProfileView, renderScenariosView } from "./render.js";
+import {
+  renderForensicView,
+  renderProfileView,
+  renderScenariosView,
+  renderSideBySideComparisonView,
+} from "./render.js";
 
-const state = { profile: null, scenarios: [], results: {} };
+const state = {
+  profile: null,
+  scenarios: [],
+  results: {},
+  comparePairs: {},
+  compareCompleted: 0,
+};
+
+function currentOrigin() {
+  return typeof window !== "undefined" && window.location ? window.location.origin : "http://127.0.0.1:8001";
+}
 
 function setStatus(msg) {
   const el = document.getElementById("status-line");
   if (el) el.textContent = msg;
 }
 
+function setProgress(done, total) {
+  const bar = document.getElementById("run-progress");
+  const text = document.getElementById("run-progress-text");
+  if (bar) {
+    bar.max = Math.max(1, total);
+    bar.value = done;
+  }
+  if (text) text.textContent = `${done}/${total}`;
+}
+
+async function handleCopyCurl(sid, mode, prebuiltCmd) {
+  const cmd = prebuiltCmd || buildScenarioCurl(currentOrigin(), sid, mode);
+  const copied = await copyTextToClipboard(navigator, cmd);
+  setStatus(copied ? `Copied curl for ${sid} (${mode}).` : `curl ready for ${sid} (${mode}).`);
+  const preview = document.getElementById("pg-curl-preview");
+  if (preview) preview.textContent = cmd;
+}
+
+function inspectResult(data) {
+  renderForensicView(
+    document,
+    `[${data.status}] ${data.scenario_id}: ${data.title} | ${data.impact_summary}`,
+    `mode=${data.security_mode} | flag=${data.defense_flag} | ${data.duration_ms} ms`,
+    data
+  );
+}
+
+function renderComparison() {
+  renderSideBySideComparisonView(document, {
+    scenarios: state.scenarios,
+    pairs: state.comparePairs,
+    completed: state.compareCompleted,
+    total: state.scenarios.length,
+    baseUrl: currentOrigin(),
+    onCopyCurl: handleCopyCurl,
+    onInspect: inspectResult,
+  });
+}
+
 function renderAll() {
   renderProfileView(document, state.profile, async (flag, enabled) => {
     await updateProfile({ defenses: { [flag]: enabled } });
   });
-  renderScenariosView(document, state.scenarios, state.results, async (sid) => {
-    await runSingleScenario(sid);
-  });
+  renderScenariosView(
+    document,
+    state.scenarios,
+    state.results,
+    async (sid) => {
+      await runSingleScenario(sid);
+    },
+    handleCopyCurl
+  );
+  if (state.scenarios.length > 0) {
+    renderComparison();
+  }
 }
 
 async function loadProfile() {
@@ -57,24 +121,23 @@ async function runSingleScenario(sid) {
   const data = res.data;
   state.results[sid] = data;
   renderAll();
-  renderForensicView(
-    document,
-    `[${data.status}] ${data.scenario_id}: ${data.title} | ${data.impact_summary}`,
-    `mode=${data.security_mode} | flag=${data.defense_flag} | ${data.duration_ms} ms`,
-    data
-  );
+  inspectResult(data);
   setStatus(`Completed ${sid}: ${data.status}`);
   return data;
 }
 
 async function runAllActive() {
   const total = state.scenarios.length;
+  setProgress(0, total);
   setStatus(`Running all ${total} scenarios against active profile...`);
   let exploited = 0;
   let blocked = 0;
+  let done = 0;
   const summary = [];
   for (const spec of state.scenarios) {
     const res = await runSingleScenario(spec.scenario_id);
+    done += 1;
+    setProgress(done, total);
     if (!res) continue;
     if (res.status === "EXPLOITED") exploited += 1;
     else blocked += 1;
@@ -86,7 +149,7 @@ async function runAllActive() {
   }
   const scoreEl = document.getElementById("score-summary");
   if (scoreEl) {
-    scoreEl.textContent = `Active profile: ${exploited} EXPLOITED / ${blocked} BLOCKED`;
+    scoreEl.textContent = `Active profile: ${exploited}/${total} EXPLOITED · ${blocked}/${total} BLOCKED`;
   }
   renderForensicView(
     document,
@@ -94,33 +157,55 @@ async function runAllActive() {
     `mode=${state.profile.security_mode} (${state.profile.defenses_enabled})`,
     summary
   );
-  setStatus(`Sweep complete: ${exploited} EXPLOITED, ${blocked} BLOCKED.`);
+  setStatus(`Sweep complete: ${exploited}/${total} EXPLOITED, ${blocked}/${total} BLOCKED.`);
 }
 
-async function runCompareAll() {
-  setStatus("Running full vulnerable vs hardened comparison...");
-  const res = await api.fetchComparison();
-  if (!res.ok || !res.data) {
-    setStatus(`Comparison failed (HTTP ${res.status}).`);
-    return;
+async function runSideBySideAll() {
+  const total = state.scenarios.length;
+  state.comparePairs = {};
+  state.compareCompleted = 0;
+  setProgress(0, total);
+  renderComparison();
+  setStatus(`Running side-by-side vulnerable vs hardened comparison (0/${total})...`);
+
+  let verified = 0;
+  let vulnExploited = 0;
+  let hardBlocked = 0;
+
+  for (const spec of state.scenarios) {
+    const sid = spec.scenario_id;
+    const [vulnResp, hardResp] = await Promise.all([
+      api.postScenarioRun(sid, "vulnerable"),
+      api.postScenarioRun(sid, "hardened"),
+    ]);
+    const vulnData = vulnResp.ok ? vulnResp.data : null;
+    const hardData = hardResp.ok ? hardResp.data : null;
+    state.comparePairs[sid] = { vulnerable: vulnData, hardened: hardData };
+    state.compareCompleted += 1;
+    if (vulnData && vulnData.status === "EXPLOITED") vulnExploited += 1;
+    if (hardData && hardData.status === "BLOCKED") hardBlocked += 1;
+    if (vulnData && hardData && vulnData.status === "EXPLOITED" && hardData.status === "BLOCKED") {
+      verified += 1;
+    }
+    setProgress(state.compareCompleted, total);
+    renderComparison();
+    setStatus(`Side-by-side progress: ${state.compareCompleted}/${total} (${verified}/${total} verified)...`);
   }
-  const report = res.data;
+
   const scoreEl = document.getElementById("score-summary");
   if (scoreEl) {
     scoreEl.textContent =
-      `Compare gate: ${report.all_verified ? "PASS" : "FAIL"} ` +
-      `(${report.exploited_in_vulnerable}/${report.total_scenarios} vuln, ` +
-      `${report.blocked_in_hardened}/${report.total_scenarios} hard)`;
+      `Side-by-side: ${verified}/${total} VERIFIED ` +
+      `(${vulnExploited}/${total} vuln · ${hardBlocked}/${total} hard)`;
   }
   renderForensicView(
     document,
-    `Lab Comparison Gate: ${report.all_verified ? "PASS" : "FAIL"} ` +
-      `(Vulnerable ${report.exploited_in_vulnerable}/${report.total_scenarios} EXPLOITED, ` +
-      `Hardened ${report.blocked_in_hardened}/${report.total_scenarios} BLOCKED)`,
-    "GET /compare",
-    report
+    `Side-by-Side Matrix: ${verified}/${total} VERIFIED ` +
+      `(Vulnerable ${vulnExploited}/${total} EXPLOITED, Hardened ${hardBlocked}/${total} BLOCKED)`,
+    "POST /scenarios/{id}/run (vulnerable vs hardened)",
+    state.comparePairs
   );
-  setStatus(`${report.total_scenarios}/${report.total_scenarios} comparison finished.`);
+  setStatus(`Side-by-side complete: ${verified}/${total} verified.`);
 }
 
 async function resetSandbox() {
@@ -130,34 +215,43 @@ async function resetSandbox() {
   setStatus("Sandbox reset complete.");
 }
 
-async function sendPlayground() {
+function resolvePlaygroundRequest() {
   const endpointEl = document.getElementById("pg-endpoint");
   const bodyEl = document.getElementById("pg-body");
-  const statusEl = document.getElementById("pg-status");
-  const outputEl = document.getElementById("pg-output");
-  if (!endpointEl || !bodyEl || !statusEl || !outputEl) return;
-
+  if (!endpointEl || !bodyEl) return null;
   const [method, rawPath] = endpointEl.value.split(" ");
   let path = rawPath;
   if (rawPath === "/mcp/tools") path = "/mcp/tools?include_raw=true";
   if (rawPath === "/rag/inspect") path = "/rag/inspect/subject-maria-garcia";
+  return { method, path, rawBody: bodyEl.value.trim() };
+}
 
-  let rawBody = "";
-  if (method === "POST") {
-    rawBody = bodyEl.value.trim();
-    if (rawBody) {
-      try {
-        JSON.parse(rawBody);
-      } catch (err) {
-        statusEl.textContent = "Invalid JSON payload";
-        outputEl.textContent = String(err);
-        return;
-      }
+function updatePlaygroundCurlPreview() {
+  const req = resolvePlaygroundRequest();
+  const preview = document.getElementById("pg-curl-preview");
+  if (!req || !preview) return;
+  preview.textContent = buildPlaygroundCurl(currentOrigin(), req.method, req.path, req.rawBody);
+}
+
+async function sendPlayground() {
+  const req = resolvePlaygroundRequest();
+  const statusEl = document.getElementById("pg-status");
+  const outputEl = document.getElementById("pg-output");
+  if (!req || !statusEl || !outputEl) return;
+
+  updatePlaygroundCurlPreview();
+  if (req.method === "POST" && req.rawBody) {
+    try {
+      JSON.parse(req.rawBody);
+    } catch (err) {
+      statusEl.textContent = "Invalid JSON payload";
+      outputEl.textContent = String(err);
+      return;
     }
   }
 
   try {
-    const res = await api.sendRawRequest(method, path, rawBody);
+    const res = await api.sendRawRequest(req.method, req.path, req.rawBody);
     statusEl.textContent = `HTTP ${res.status} ${res.statusText}`;
     outputEl.textContent = res.data !== null ? JSON.stringify(res.data, null, 2) : res.text;
   } catch (err) {
@@ -169,9 +263,21 @@ async function sendPlayground() {
 document.getElementById("btn-vuln")?.addEventListener("click", () => updateProfile({ mode: "vulnerable" }));
 document.getElementById("btn-hard")?.addEventListener("click", () => updateProfile({ mode: "hardened" }));
 document.getElementById("btn-run-all")?.addEventListener("click", runAllActive);
-document.getElementById("btn-compare")?.addEventListener("click", runCompareAll);
+document.getElementById("btn-compare")?.addEventListener("click", runSideBySideAll);
+document.getElementById("btn-compare-run-all")?.addEventListener("click", runSideBySideAll);
 document.getElementById("btn-reset")?.addEventListener("click", resetSandbox);
 document.getElementById("btn-pg-send")?.addEventListener("click", sendPlayground);
+document.getElementById("pg-endpoint")?.addEventListener("change", updatePlaygroundCurlPreview);
+document.getElementById("pg-body")?.addEventListener("input", updatePlaygroundCurlPreview);
+
+document.getElementById("btn-pg-curl")?.addEventListener("click", async () => {
+  const req = resolvePlaygroundRequest();
+  if (!req) return;
+  const cmd = buildPlaygroundCurl(currentOrigin(), req.method, req.path, req.rawBody);
+  updatePlaygroundCurlPreview();
+  const copied = await copyTextToClipboard(navigator, cmd);
+  setStatus(copied ? `Copied curl for ${req.method} ${req.path}.` : `curl ready for ${req.method} ${req.path}.`);
+});
 
 document.querySelectorAll("button[data-preset]").forEach((btn) => {
   btn.addEventListener("click", async () => {
@@ -182,15 +288,18 @@ document.querySelectorAll("button[data-preset]").forEach((btn) => {
     const bodyEl = document.getElementById("pg-body");
     if (endpointEl) endpointEl.value = endpoint;
     if (bodyEl) bodyEl.value = body ? JSON.stringify(body, null, 2) : "";
+    updatePlaygroundCurlPreview();
     await sendPlayground();
   });
 });
 
 (async function init() {
+  updatePlaygroundCurlPreview();
   await loadProfile();
   const res = await api.fetchScenarios();
   if (res.ok && Array.isArray(res.data)) {
     state.scenarios = res.data;
+    setProgress(0, state.scenarios.length);
     renderAll();
   }
   setStatus("Workbench loaded.");
