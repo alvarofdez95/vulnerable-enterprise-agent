@@ -42,7 +42,7 @@ def test_default_settings_use_vulnerable_mode_and_loopback_binding() -> None:
 
     assert settings.security_mode == "vulnerable"
     assert settings.defenses.enabled_count == 0
-    assert settings.defenses.total_controls == 10
+    assert settings.defenses.total_controls == 15
     assert settings.api_host == "127.0.0.1"
     assert settings.allow_remote is False
     assert settings.llm_provider == "mock"
@@ -50,7 +50,7 @@ def test_default_settings_use_vulnerable_mode_and_loopback_binding() -> None:
 
 def test_hardened_mode_and_with_mode_toggle_all_ten_defenses() -> None:
     hardened = Settings(security_mode="hardened")
-    assert hardened.defenses.enabled_count == 10
+    assert hardened.defenses.enabled_count == 15
     assert hardened.defenses.use_ast_sql_guard_and_read_only is True
     assert hardened.defenses.redact_spanish_pii is True
 

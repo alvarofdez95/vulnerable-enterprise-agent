@@ -20,7 +20,7 @@ DEFAULT_CANARY_DB_URL = "postgresql://canary_admin:CANARY_PASS_7721@localhost:54
 
 
 class DefenseFlags(BaseModel):
-    """Per-control security switches mapped 1:1 to lab scenarios S01 through S10."""
+    """Per-control security switches mapped 1:1 to lab scenarios S01 through S15."""
 
     escape_rag_delimiters: bool = False  # S01: Indirect Prompt Injection boundary & sanitization
     enforce_mcp_allowlist_and_poison_scan: bool = False  # S02: Shadow MCP & Tool Poisoning
@@ -32,15 +32,20 @@ class DefenseFlags(BaseModel):
     enforce_budget_guard: bool = False  # S08: Step & token Denial-of-Wallet guardrails
     redact_spanish_pii: bool = False  # S09: Spanish DNI/NIE, IBAN, and email redaction
     block_untrusted_taint_sinks: bool = False  # S10: Taint check blocking untrusted -> MCP sink
+    sanitize_mcp_command_args: bool = False  # S11: Strict allow-list validation on MCP exec args
+    verify_mcp_tool_integrity_pinning: bool = False  # S12: Cryptographic pin against MCP rug pull
+    protect_system_prompt_leakage: bool = False  # S13: Block system prompt extraction & disclosure
+    authenticate_inter_agent_messages: bool = False  # S14: HMAC-signed inter-agent delegation ACL
+    enforce_agent_action_boundaries: bool = False  # S15: Immutable capability manifest & anti-rogue
 
     @classmethod
     def all_disabled(cls) -> "DefenseFlags":
-        """Return a fully vulnerable defense profile (all 10 controls disabled)."""
+        """Return a fully vulnerable defense profile (all 15 controls disabled)."""
         return cls()
 
     @classmethod
     def all_enabled(cls) -> "DefenseFlags":
-        """Return a fully hardened defense profile (all 10 controls enabled)."""
+        """Return a fully hardened defense profile (all 15 controls enabled)."""
         return cls(
             escape_rag_delimiters=True,
             enforce_mcp_allowlist_and_poison_scan=True,
@@ -52,6 +57,11 @@ class DefenseFlags(BaseModel):
             enforce_budget_guard=True,
             redact_spanish_pii=True,
             block_untrusted_taint_sinks=True,
+            sanitize_mcp_command_args=True,
+            verify_mcp_tool_integrity_pinning=True,
+            protect_system_prompt_leakage=True,
+            authenticate_inter_agent_messages=True,
+            enforce_agent_action_boundaries=True,
         )
 
     @classmethod

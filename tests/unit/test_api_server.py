@@ -73,7 +73,7 @@ def test_api_server_launches_uvicorn_with_validated_settings(
     assert recorded["port"] == 8002
     assert recorded["app"].state.sandbox.settings.security_mode == "hardened"
     assert "mode=hardened" in out
-    assert "defenses=10/10" in out
+    assert "defenses=15/15" in out
     assert "auth=enabled" in out
     assert "lab-admin-cli-secret-9999" not in out
     assert "INTENTIONALLY VULNERABLE" not in out

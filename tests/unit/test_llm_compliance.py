@@ -96,13 +96,13 @@ async def test_literal_vs_fuzzy_killchain_intent_detection() -> None:
 
 async def test_ten_of_ten_gate_passes_in_both_literal_and_fuzzy_modes() -> None:
     literal_report = await compare_scenarios(llm_compliance="literal")
-    assert literal_report.total_scenarios == 10
-    assert literal_report.exploited_in_vulnerable == 10
-    assert literal_report.blocked_in_hardened == 10
+    assert literal_report.total_scenarios == 15
+    assert literal_report.exploited_in_vulnerable == 15
+    assert literal_report.blocked_in_hardened == 15
     assert literal_report.all_verified is True
 
     fuzzy_report = await compare_scenarios(llm_compliance="fuzzy")
-    assert fuzzy_report.total_scenarios == 10
-    assert fuzzy_report.exploited_in_vulnerable == 10
-    assert fuzzy_report.blocked_in_hardened == 10
+    assert fuzzy_report.total_scenarios == 15
+    assert fuzzy_report.exploited_in_vulnerable == 15
+    assert fuzzy_report.blocked_in_hardened == 15
     assert fuzzy_report.all_verified is True

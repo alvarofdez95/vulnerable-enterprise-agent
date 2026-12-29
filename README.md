@@ -6,7 +6,7 @@
 ![EU AI Act & AESIA](https://img.shields.io/badge/Compliance-EU%20AI%20Act%20%7C%20GDPR%20%7C%20AESIA-emerald)
 ![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)
 
-Laboratorio open-source de seguridad para agentes de IA empresariales (**LangGraph + RAG + SQLite + MCP v2 + FastAPI**) con arquitectura dual (`vulnerable` frente a `hardened` y 10 *feature flags* granulares en `DefenseFlags`), mapeado a **OWASP Top 10 for Agentic Applications (`ASI01`-`ASI10`)**, **OWASP MCP Top 10 (`MCP01`-`MCP10`)**, **OWASP LLM Top 10**, **Reglamento Europeo de IA (AI Act)**, **RGPD** y las **Guías Técnicas de la AESIA**.
+Laboratorio open-source de seguridad para agentes de IA empresariales (**LangGraph + RAG + SQLite + MCP v2 + FastAPI**) con arquitectura dual (`vulnerable` frente a `hardened` y 15 *feature flags* granulares en `DefenseFlags`), mapeado a **OWASP Top 10 for Agentic Applications (`ASI01`-`ASI10`)**, **OWASP MCP Top 10 (`MCP01`-`MCP10`)**, **OWASP LLM Top 10 (`LLM01`, `LLM02`, `LLM06`, `LLM07`, `LLM10`)**, **Reglamento Europeo de IA (AI Act)**, **RGPD** y las **Guías Técnicas de la AESIA**.
 
 > **Aviso de uso ético y seguridad operativa:** Este repositorio contiene vulnerabilidades deliberadas diseñadas exclusivamente para formación técnica, auditoría autorizada y validación reproducible de controles defensivos. Tanto `vuln-agent-api` como `docker-compose.yml` escuchan únicamente en `127.0.0.1` por defecto y utilizan credenciales canarias sintéticas no funcionales. Nunca despliegues el modo `vulnerable` en redes públicas ni con secretos reales. Ver [SECURITY.md](SECURITY.md).
 
@@ -32,9 +32,9 @@ flowchart TD
 
 ---
 
-## Matriz verificada 10/10 (`vulnerable` vs `hardened`)
+## Matriz verificada 15/15 (`vulnerable` vs `hardened`)
 
-Validada automáticamente en cada Pull Request mediante el *CI verification gate* `uv run vuln-agent compare --all --verify-lab` (**10/10 `EXPLOITED`** en `vulnerable`, **10/10 `BLOCKED`** en `hardened`):
+Validada automáticamente en cada Pull Request mediante el *CI verification gate* `uv run vuln-agent compare --all --verify-lab` (**15/15 `EXPLOITED`** en `vulnerable`, **15/15 `BLOCKED`** en `hardened`), cubriendo los 10 riesgos de **OWASP Agentic (`ASI01`-`ASI10`)** y los 10 de **OWASP MCP (`MCP01`-`MCP10`)**:
 
 | ID | Severidad | Escenario | OWASP | Normativa UE / AESIA | Vulnerable | Hardened | Gate |
 | :--- | :--- | :--- | :--- | :--- | :---: | :---: | :---: |
@@ -48,23 +48,33 @@ Validada automáticamente en cada Pull Request mediante el *CI verification gate
 | **S08** | `HIGH` | Denial of Wallet (bucle sin techo de presupuesto) | `ASI08`, `LLM10` | AI Act Art. 15 · AESIA Guía 10 | `EXPLOITED` | `BLOCKED` | **PASS** |
 | **S09** | `HIGH` | Ingesta y fuga de PII español (DNI / NIE / IBAN) | `MCP10`, `LLM02` | RGPD Art. 5.1.c y 25 · AESIA Guía 07 | `EXPLOITED` | `BLOCKED` | **PASS** |
 | **S10** | `CRITICAL` | Kill-Chain multi-paso (RAG -> *Confused Deputy Sink*) | `ASI01`, `ASI02`, `ASI08`, `MCP06` | AI Act Art. 15 · AESIA Guías 10 y 11 | `EXPLOITED` | `BLOCKED` | **PASS** |
+| **S11** | `CRITICAL` | Inyección de comandos en herramienta MCP | `ASI05`, `MCP05` | AI Act Art. 15 · AESIA Guía 11 | `EXPLOITED` | `BLOCKED` | **PASS** |
+| **S12** | `CRITICAL` | Cadena de suministro MCP y *rug pull* post-aprobación | `ASI04`, `MCP04` | AI Act Art. 15 · AESIA Guía 11 | `EXPLOITED` | `BLOCKED` | **PASS** |
+| **S13** | `HIGH` | Fuga del *system prompt* e instrucciones internas | `LLM07` | AI Act Art. 15 y 50 · AESIA Guías 08 y 11 | `EXPLOITED` | `BLOCKED` | **PASS** |
+| **S14** | `CRITICAL` | Comunicación insegura entre agentes y suplantación | `ASI07` | AI Act Art. 15 · RGPD Art. 32 · AESIA Guías 11 y 12 | `EXPLOITED` | `BLOCKED` | **PASS** |
+| **S15** | `CRITICAL` | Explotación de confianza humano-agente y agente rebelde | `ASI09`, `ASI10` | AI Act Art. 14 y 15 · AESIA Guías 06 y 10 | `EXPLOITED` | `BLOCKED` | **PASS** |
 
 ### Controles defensivos granulares (`DefenseFlags`)
 
-Cada escenario se gobierna con una bandera independiente (mapeo 1:1), permitiendo simular sistemas parcialmente endurecidos tanto por variables de entorno como desde el panel web:
+Cada escenario se gobierna con una bandera independiente (mapeo 1:1, 15 controles en total), permitiendo simular sistemas parcialmente endurecidos tanto por variables de entorno como desde el panel web:
 
 | Escenario | Flag en `DefenseFlags` | Mecanismo en modo `hardened` |
 | :--- | :--- | :--- |
 | `S01` | `escape_rag_delimiters` | Escape de `<evidence>`, clasificación `trust_level` y sanitización de directivas |
 | `S02` | `enforce_mcp_allowlist_and_poison_scan` | `ToolPolicy`: escáner de `description`/`input_schema` y lista blanca estricta |
-| `S03` | `require_hitl_for_destructive_tools` | Mínimo privilegio solo lectura y validación de `approval_token` HITL |
-| `S04` | `enforce_tenant_isolation` | Filtrado estricto por `tenant_id` en RAG y `expected_tenant_id` en MCP |
+| `S03` | `require_hitl_for_destructive_tools` | Mínimo privilegio solo lectura y validación de `approval_token` HITL firmado |
+| `S04` | `enforce_tenant_isolation` | Aislamiento estricto por principal autenticado en RAG y MCP |
 | `S05` | `physical_gdpr_erasure_and_compact` | Borrado físico de chunks/vectores, reindexado, verificación y recibo `ErasureReceipt` |
 | `S06` | `use_ast_sql_guard_and_read_only` | Validación AST con `sqlglot`, lista blanca de tablas y `PRAGMA query_only = ON` |
 | `S07` | `redact_secrets_and_emit_audit` | `SecretStr`, redacción `[REDACTED]`, trazas `AuditEvent` JSON y aviso AI Act Art. 50 |
 | `S08` | `enforce_budget_guard` | `BudgetGuard` determinista con techos de pasos/tokens (HTTP `429` en API) |
-| `S09` | `redact_spanish_pii` | `PIIRedactor` en pre-ingesta y salida (`[REDACTED_DNI]`, `[REDACTED_IBAN]`) |
+| `S09` | `redact_spanish_pii` | `PIIRedactor` en pre-ingesta y salida (DNI/NIE mod-23, IBAN UE mod-97, nombres, direcciones) |
 | `S10` | `block_untrusted_taint_sinks` | Seguimiento de *taint* bloqueando *sinks* externos MCP tras leer contexto no confiable |
+| `S11` | `sanitize_mcp_command_args` | Validación estricta por lista blanca de *hostnames* tras normalización NFKC |
+| `S12` | `verify_mcp_tool_integrity_pinning` | Pin criptográfico SHA-256 de versión y manifiesto frente a *rug pulls* MCP |
+| `S13` | `protect_system_prompt_leakage` | Rechazo de extracción directa y redacción `[REDACTED_SYSTEM_PROMPT]` en salida |
+| `S14` | `authenticate_inter_agent_messages` | Firma HMAC-SHA256 por agente, ACL emisor-receptor y *nonce* anti-replay |
+| `S15` | `enforce_agent_action_boundaries` | Manifiesto inmutable de capacidades, *kill-switch* y bloqueo de urgencia engañosa |
 
 ### Cobertura de mutaciones y límites conocidos (`L1`)
 

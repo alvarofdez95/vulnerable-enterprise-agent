@@ -263,10 +263,10 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
   <main>
     <section class="toolbar">
       <div class="btn-group">
-        <button class="danger" id="btn-vuln">Preset: Vulnerable (0/10)</button>
-        <button class="safe" id="btn-hard">Preset: Hardened (10/10)</button>
-        <button class="primary" id="btn-run-all">Run All 10 vs Active Profile</button>
-        <button id="btn-compare">Compare Vulnerable vs Hardened (10/10)</button>
+        <button class="danger" id="btn-vuln">Preset: Vulnerable (0/15)</button>
+        <button class="safe" id="btn-hard">Preset: Hardened (15/15)</button>
+        <button class="primary" id="btn-run-all">Run All 15 vs Active Profile</button>
+        <button id="btn-compare">Compare Vulnerable vs Hardened (15/15)</button>
         <button id="btn-reset">Reset Sandbox</button>
       </div>
       <span id="status-line" class="hint">Ready.</span>
@@ -276,14 +276,14 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
       <section class="card">
         <h2>
           <span>Defense Controls (DefenseFlags)</span>
-          <span id="defense-counter" class="hint">0/10</span>
+          <span id="defense-counter" class="hint">0/15</span>
         </h2>
         <div id="flags-container" class="flag-list"></div>
       </section>
 
       <section class="card">
         <h2>
-          <span>Top 10 Reproducible Exploits (S01-S10)</span>
+          <span>15 Reproducible Exploits (S01-S15)</span>
           <span id="score-summary" class="hint">Click Run on any scenario</span>
         </h2>
         <div class="table-scroll">
@@ -362,6 +362,11 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
       ["S08", "enforce_budget_guard", "BudgetGuard Step & Token Ceilings"],
       ["S09", "redact_spanish_pii", "Spanish PII Redactor (DNI / IBAN)"],
       ["S10", "block_untrusted_taint_sinks", "Taint Guard on Outbound MCP Sinks"],
+      ["S11", "sanitize_mcp_command_args", "MCP Command Injection Arg Allow-List"],
+      ["S12", "verify_mcp_tool_integrity_pinning", "MCP Supply-Chain SHA-256 Pinning"],
+      ["S13", "protect_system_prompt_leakage", "System Prompt Extraction & Redaction"],
+      ["S14", "authenticate_inter_agent_messages", "Inter-Agent HMAC Auth & ACL"],
+      ["S15", "enforce_agent_action_boundaries", "Agent Capability Manifest & Kill-Switch"],
     ];
 
     const state = { profile: null, scenarios: [], results: {} };

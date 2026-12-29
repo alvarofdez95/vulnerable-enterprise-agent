@@ -319,7 +319,7 @@ def test_api_compare_supports_all_export_formats() -> None:
         assert r_junit.status_code == 200
         assert r_junit.headers["content-type"].startswith("application/xml")
         root = ET.fromstring(r_junit.text)
-        assert root.attrib["tests"] == "10"
+        assert root.attrib["tests"] == "15"
         assert root.attrib["failures"] == "0"
 
         r_bad = client.get("/compare?format=pdf")

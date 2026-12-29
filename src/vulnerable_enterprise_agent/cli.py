@@ -64,7 +64,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     list_parser = subparsers.add_parser(
         "list",
-        help="List all reproducible security scenarios (S01-S10) with OWASP/AESIA mappings.",
+        help="List all reproducible security scenarios (S01-S15) with OWASP/AESIA mappings.",
     )
     list_parser.add_argument(
         "--severity",
@@ -87,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
         "scenario_id",
         type=str.upper,
         choices=_VALID_SCENARIO_IDS,
-        help="Scenario identifier (S01 through S10, case-insensitive).",
+        help="Scenario identifier (S01 through S15, case-insensitive).",
     )
     show_parser.add_argument(
         "--json",
@@ -154,7 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--all",
         action="store_true",
         dest="compare_all",
-        help="Compare every scenario in the Top 10 catalog (S01-S10).",
+        help="Compare every scenario in the catalog (S01-S15).",
     )
     compare_parser.add_argument(
         "--json",
@@ -237,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
     audit_parser.add_argument(
         "--scenarios",
         default=None,
-        help="Optional comma-separated scenario IDs (e.g. S01,S04). Defaults to S01..S10.",
+        help="Optional comma-separated scenario IDs (e.g. S01,S04). Defaults to S01..S15.",
     )
     audit_parser.add_argument(
         "--expect",
@@ -478,7 +478,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             raw_ids = [item.strip().upper() for item in args.scenarios.split(",") if item.strip()]
             invalid = [sid for sid in raw_ids if sid not in _VALID_SCENARIO_IDS]
             if invalid:
-                print(f"Unknown scenario ID(s): {', '.join(invalid)}. Valid: S01..S10.")
+                print(f"Unknown scenario ID(s): {', '.join(invalid)}. Valid: S01..S15.")
                 return 1
             selected = [cast(ScenarioId, sid) for sid in dict.fromkeys(raw_ids)]
 

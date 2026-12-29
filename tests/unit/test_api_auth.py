@@ -84,7 +84,7 @@ def test_hardened_control_endpoints_reject_missing_and_viewer_tokens() -> None:
         # Verify hardened defenses remained untouched (still 10/10).
         still_hard = client.get("/profile", headers=viewer_headers).json()
         assert still_hard["security_mode"] == "hardened"
-        assert still_hard["defenses_enabled"] == "10/10"
+        assert still_hard["defenses_enabled"] == "15/15"
 
         # Admin role succeeds on control & hardened target endpoints.
         admin_headers = _auth_header(_ADMIN_TOKEN)
