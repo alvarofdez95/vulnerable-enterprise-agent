@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Literal, cast
 
 from pydantic import ValidationError
@@ -24,6 +25,11 @@ from vulnerable_enterprise_agent.exploits import (
     compare_scenarios,
     implemented_scenario_ids,
     run_exploit,
+)
+from vulnerable_enterprise_agent.reporting import (
+    REPORT_FORMATS,
+    ReportFormat,
+    render_comparison_report,
 )
 from vulnerable_enterprise_agent.target import HITLApprovalManager
 
@@ -134,7 +140,21 @@ def build_parser() -> argparse.ArgumentParser:
         "--json",
         action="store_true",
         dest="output_json",
-        help="Emit ComparisonReport as JSON.",
+        help="Emit ComparisonReport as JSON (shorthand for --format json).",
+    )
+    compare_parser.add_argument(
+        "--format",
+        choices=REPORT_FORMATS,
+        default=None,
+        dest="report_format",
+        help="Output format: md, html, json, sarif, or junit (default: md).",
+    )
+    compare_parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        dest="output_path",
+        help="Optional file path to write the rendered comparison report.",
     )
     compare_parser.add_argument(
         "--verify-lab",
@@ -299,15 +319,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "compare":
+        if args.output_json and args.report_format not in (None, "json"):
+            print("Cannot combine --json with a non-json --format option.")
+            return 1
+        fmt: ReportFormat = (
+            cast(ReportFormat, args.report_format)
+            if args.report_format is not None
+            else ("json" if args.output_json else "md")
+        )
         if args.compare_all or not args.scenario_ids:
             targets: list[ScenarioId] = implemented_scenario_ids()
         else:
             targets = [cast(ScenarioId, sid) for sid in dict.fromkeys(args.scenario_ids)]
         report = asyncio.run(compare_scenarios(targets))
-        if args.output_json:
-            print(report.model_dump_json(indent=2))
+        rendered = render_comparison_report(report, fmt)
+        if args.output_path is not None:
+            output_file: Path = args.output_path
+            output_file.parent.mkdir(parents=True, exist_ok=True)
+            output_file.write_text(rendered, encoding="utf-8")
+            print(f"Wrote {fmt} comparison report to {output_file}")
         else:
-            print(report.to_markdown())
+            print(rendered)
         if args.verify_lab:
             expected_total = len(SCENARIO_CATALOG) if args.compare_all else len(targets)
             return 0 if (report.all_verified and report.total_scenarios == expected_total) else 1

@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from vulnerable_enterprise_agent import __version__
@@ -35,6 +35,11 @@ from vulnerable_enterprise_agent.exploits import (
     compare_scenarios,
     implemented_scenario_ids,
     run_exploit,
+)
+from vulnerable_enterprise_agent.reporting import (
+    REPORT_MEDIA_TYPES,
+    ReportFormat,
+    render_comparison_report,
 )
 from vulnerable_enterprise_agent.target import (
     AgentRunResult,
@@ -564,13 +569,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get(
         "/compare",
-        response_model=ComparisonReport,
+        response_model=None,
         tags=["exploits"],
         dependencies=[Depends(require_viewer)],
     )
-    async def get_compare() -> ComparisonReport:
+    async def get_compare(
+        format: Annotated[
+            ReportFormat,
+            Query(description="Export format: json, md, html, sarif, or junit."),
+        ] = "json",
+    ) -> ComparisonReport | Response:
         """Run all 10 scenarios side-by-side in vulnerable vs hardened modes."""
-        return await compare_scenarios()
+        report = await compare_scenarios()
+        if format == "json":
+            return report
+        if format == "html":
+            nonce = secrets.token_urlsafe(16)
+            return HTMLResponse(
+                content=render_comparison_report(report, "html", csp_nonce=nonce),
+                headers={"Content-Security-Policy": build_dashboard_csp(nonce)},
+            )
+        return Response(
+            content=render_comparison_report(report, format),
+            media_type=REPORT_MEDIA_TYPES[format],
+        )
 
     @app.post(
         "/reset",
