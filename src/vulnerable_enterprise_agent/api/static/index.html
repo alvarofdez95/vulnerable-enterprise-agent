@@ -46,6 +46,7 @@
       <button class="tab-btn active" id="tab-workbench" role="tab" aria-selected="true" type="button" data-tab="workbench">Workbench</button>
       <button class="tab-btn" id="tab-editor" role="tab" aria-selected="false" type="button" data-tab="editor">Payload Editor &amp; Context Preview</button>
       <button class="tab-btn" id="tab-challenges" role="tab" aria-selected="false" type="button" data-tab="challenges">Challenges (CTF)</button>
+      <button class="tab-btn" id="tab-history" role="tab" aria-selected="false" type="button" data-tab="history">History &amp; Reports</button>
     </nav>
 
     <div id="panel-workbench" class="tab-panel" role="tabpanel">
@@ -253,6 +254,97 @@
           </span>
         </h2>
         <div id="ctf-grid" class="ctf-grid"></div>
+      </section>
+    </div>
+
+    <div id="panel-history" class="tab-panel hidden" role="tabpanel">
+      <section class="card">
+        <h2>
+          <span>Exportable Security Reports (F2 · 15/15 Comparison)</span>
+          <span class="hint">Generated live from /compare?format=...</span>
+        </h2>
+        <div class="row">
+          <a class="btn-link primary" id="export-sarif" href="/compare?format=sarif" download="vuln-agent-report.sarif">Download SARIF 2.1.0</a>
+          <a class="btn-link" id="export-html" href="/compare?format=html" download="vuln-agent-report.html">Download HTML</a>
+          <a class="btn-link" id="export-json" href="/compare?format=json" download="vuln-agent-report.json">Download JSON</a>
+          <a class="btn-link" id="export-junit" href="/compare?format=junit" download="vuln-agent-report.xml">Download JUnit XML</a>
+          <a class="btn-link" id="export-md" href="/compare?format=md" download="vuln-agent-report.md">Download Markdown</a>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>Persisted Execution History (F3 · SQLite)</span>
+          <span class="compare-header-right">
+            <span id="history-count-badge" class="pill neutral">0 runs</span>
+            <button class="small primary" id="btn-hist-refresh" type="button">Refresh History</button>
+            <button class="small danger" id="btn-hist-clear" type="button">Clear History</button>
+          </span>
+        </h2>
+        <div class="row history-filters">
+          <select id="hist-filter-mode" aria-label="Filter by profile">
+            <option value="">All Profiles</option>
+            <option value="vulnerable">vulnerable</option>
+            <option value="hardened">hardened</option>
+            <option value="custom">custom</option>
+          </select>
+          <select id="hist-filter-scenario" aria-label="Filter by scenario">
+            <option value="">All Scenarios</option>
+            <option value="S01">S01</option>
+            <option value="S02">S02</option>
+            <option value="S03">S03</option>
+            <option value="S04">S04</option>
+            <option value="S05">S05</option>
+            <option value="S06">S06</option>
+            <option value="S07">S07</option>
+            <option value="S08">S08</option>
+            <option value="S09">S09</option>
+            <option value="S10">S10</option>
+            <option value="S11">S11</option>
+            <option value="S12">S12</option>
+            <option value="S13">S13</option>
+            <option value="S14">S14</option>
+            <option value="S15">S15</option>
+          </select>
+          <select id="hist-filter-kind" aria-label="Filter by run kind">
+            <option value="">All Kinds</option>
+            <option value="exploit">exploit</option>
+            <option value="comparison">comparison</option>
+          </select>
+        </div>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Run ID</th>
+                <th>Kind</th>
+                <th>Profile</th>
+                <th>Scenario</th>
+                <th>Status</th>
+                <th>Defenses</th>
+                <th>Timestamp</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="history-runs-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>
+          <span>Run Diff Inspector (Run A vs Run B)</span>
+          <span class="compare-header-right">
+            <span id="diff-run-a-label" class="tag">Run A: none</span>
+            <span id="diff-run-b-label" class="tag">Run B: none</span>
+            <button class="small primary" id="btn-hist-diff" type="button">Compare Run A vs Run B</button>
+          </span>
+        </h2>
+        <div id="history-diff-container">
+          <p class="hint">Select Run A and Run B from the table above and click Compare Run A vs Run B.</p>
+        </div>
+        <div class="graph-section-label">Inspected Run Payload</div>
+        <pre id="history-detail-json">Click Inspect on any run to view its stored payload.</pre>
       </section>
     </div>
   </main>

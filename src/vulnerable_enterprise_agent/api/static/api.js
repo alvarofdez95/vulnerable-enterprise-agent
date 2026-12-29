@@ -42,8 +42,30 @@ export async function fetchComparison() {
   return readJsonSafe(resp);
 }
 
-export async function postReset() {
-  const resp = await fetch("/reset", { method: "POST" });
+export async function postReset(clearHistory = false) {
+  const path = clearHistory ? "/reset?history=true" : "/reset";
+  const resp = await fetch(path, { method: "POST" });
+  return readJsonSafe(resp);
+}
+
+export async function fetchRuns({ limit = 50, kind = "", security_mode = "", scenario_id = "" } = {}) {
+  const params = new URLSearchParams();
+  params.set("limit", String(limit));
+  if (kind) params.set("kind", kind);
+  if (security_mode) params.set("security_mode", security_mode);
+  if (scenario_id) params.set("scenario_id", scenario_id);
+  const resp = await fetch(`/runs?${params.toString()}`);
+  return readJsonSafe(resp);
+}
+
+export async function fetchRunDetail(runId) {
+  const resp = await fetch(`/runs/${encodeURIComponent(runId)}`);
+  return readJsonSafe(resp);
+}
+
+export async function fetchRunDiff(runA, runB) {
+  const params = new URLSearchParams({ a: String(runA), b: String(runB) });
+  const resp = await fetch(`/runs/diff?${params.toString()}`);
   return readJsonSafe(resp);
 }
 

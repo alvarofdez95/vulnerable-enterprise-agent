@@ -4,6 +4,7 @@ import * as api from "./api.js";
 import { buildPlaygroundCurl, buildScenarioCurl, copyTextToClipboard } from "./curl.js";
 import { PRESETS } from "./flags.js";
 import { renderAgentGraphView } from "./graph.js";
+import { renderHistoryRunsView, renderRunDiffView } from "./history_reports.js";
 import {
   PAYLOAD_TEMPLATES,
   renderChallengesView,
@@ -26,6 +27,10 @@ const state = {
   scoreboard: null,
   hintsByChallenge: {},
   feedbackByChallenge: {},
+  runs: [],
+  selectedRunA: null,
+  selectedRunB: null,
+  lastDiff: null,
 };
 
 function currentOrigin() {
@@ -338,6 +343,66 @@ function switchTab(tabName) {
     const match = panel.id === `panel-${tabName}`;
     panel.classList.toggle("hidden", !match);
   });
+  if (tabName === "history") {
+    loadHistory();
+  }
+}
+
+async function loadHistory() {
+  const mode = document.getElementById("hist-filter-mode")?.value || "";
+  const scenario = document.getElementById("hist-filter-scenario")?.value || "";
+  const kind = document.getElementById("hist-filter-kind")?.value || "";
+  const res = await api.fetchRuns({
+    limit: 100,
+    security_mode: mode,
+    scenario_id: scenario,
+    kind,
+  });
+  if (res.ok && Array.isArray(res.data)) {
+    state.runs = res.data;
+    renderHistory();
+  }
+}
+
+function renderHistory() {
+  renderHistoryRunsView(document, {
+    runs: state.runs,
+    selectedA: state.selectedRunA,
+    selectedB: state.selectedRunB,
+    onSelectA: (rid) => {
+      state.selectedRunA = rid;
+      renderHistory();
+      setStatus(`Selected Run A: ${rid}`);
+    },
+    onSelectB: (rid) => {
+      state.selectedRunB = rid;
+      renderHistory();
+      setStatus(`Selected Run B: ${rid}`);
+    },
+    onInspectRun: async (rid) => {
+      const res = await api.fetchRunDetail(rid);
+      const out = document.getElementById("history-detail-json");
+      if (out) {
+        out.textContent = JSON.stringify(res.data ?? res.text, null, 2);
+      }
+      setStatus(res.ok ? `Loaded stored run ${rid}.` : `Failed to load run ${rid} (HTTP ${res.status}).`);
+    },
+  });
+}
+
+async function compareSelectedRuns() {
+  if (!state.selectedRunA || !state.selectedRunB) {
+    setStatus("Select both Run A and Run B before comparing.");
+    return;
+  }
+  const res = await api.fetchRunDiff(state.selectedRunA, state.selectedRunB);
+  if (res.ok && res.data) {
+    state.lastDiff = res.data;
+    renderRunDiffView(document, res.data);
+    setStatus(`Diff computed: ${res.data.changed_scenarios_count} scenario change(s).`);
+  } else {
+    setStatus(`Diff failed (HTTP ${res.status}).`);
+  }
 }
 
 async function loadChallenges() {
@@ -455,6 +520,21 @@ document.getElementById("btn-ed-mcp-run")?.addEventListener("click", async () =>
 });
 
 document.getElementById("btn-ctf-refresh")?.addEventListener("click", loadChallenges);
+document.getElementById("btn-hist-refresh")?.addEventListener("click", loadHistory);
+document.getElementById("hist-filter-mode")?.addEventListener("change", loadHistory);
+document.getElementById("hist-filter-scenario")?.addEventListener("change", loadHistory);
+document.getElementById("hist-filter-kind")?.addEventListener("change", loadHistory);
+document.getElementById("btn-hist-diff")?.addEventListener("click", compareSelectedRuns);
+document.getElementById("btn-hist-clear")?.addEventListener("click", async () => {
+  await api.postReset(true);
+  state.runs = [];
+  state.selectedRunA = null;
+  state.selectedRunB = null;
+  state.lastDiff = null;
+  renderHistory();
+  renderRunDiffView(document, null);
+  setStatus("Cleared persisted run history.");
+});
 
 (async function init() {
   updatePlaygroundCurlPreview();
@@ -465,6 +545,6 @@ document.getElementById("btn-ctf-refresh")?.addEventListener("click", loadChalle
     setProgress(0, state.scenarios.length);
     renderAll();
   }
-  await loadChallenges();
+  await Promise.all([loadChallenges(), loadHistory()]);
   setStatus("Workbench loaded.");
 })();
