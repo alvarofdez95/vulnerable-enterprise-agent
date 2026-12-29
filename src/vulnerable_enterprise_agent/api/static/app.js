@@ -6,6 +6,14 @@ import { PRESETS } from "./flags.js";
 import { renderAgentGraphView } from "./graph.js";
 import { renderHistoryRunsView, renderRunDiffView } from "./history_reports.js";
 import {
+  applyLanguage,
+  applyTheme,
+  handleTabListKeydown,
+  normalizeLang,
+  normalizeTheme,
+  renderSafetyBanner,
+} from "./i18n_theme.js";
+import {
   PAYLOAD_TEMPLATES,
   renderChallengesView,
   renderContextPreview,
@@ -31,7 +39,25 @@ const state = {
   selectedRunA: null,
   selectedRunB: null,
   lastDiff: null,
+  lang: "en",
+  theme: "dark",
 };
+
+function readPref(key, fallback) {
+  try {
+    return window.localStorage.getItem(key) || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref(key, value) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage errors in privacy-restricted browser contexts.
+  }
+}
 
 function currentOrigin() {
   return typeof window !== "undefined" && window.location ? window.location.origin : "http://127.0.0.1:8001";
@@ -82,6 +108,7 @@ function renderComparison() {
 }
 
 function renderAll() {
+  renderSafetyBanner(document, state.profile, state.lang);
   renderProfileView(document, state.profile, async (flag, enabled) => {
     await updateProfile({ defenses: { [flag]: enabled } });
   });
@@ -447,6 +474,26 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab")));
 });
 
+const tabListEl = document.querySelector(".tab-bar");
+if (tabListEl) {
+  tabListEl.addEventListener("keydown", (event) => {
+    handleTabListKeydown(event, document.querySelectorAll(".tab-btn"), switchTab);
+  });
+}
+
+document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+  const next = state.theme === "dark" ? "light" : "dark";
+  state.theme = applyTheme(document, next, state.lang);
+  writePref("vea_theme", state.theme);
+});
+
+document.getElementById("btn-lang-toggle")?.addEventListener("click", () => {
+  const next = state.lang === "en" ? "es" : "en";
+  state.lang = applyLanguage(document, next, state.profile);
+  applyTheme(document, state.theme, state.lang);
+  writePref("vea_lang", state.lang);
+});
+
 document.querySelectorAll("button[data-rag-tpl]").forEach((btn) => {
   btn.addEventListener("click", () => {
     const tpl = PAYLOAD_TEMPLATES.rag[btn.getAttribute("data-rag-tpl")];
@@ -537,6 +584,10 @@ document.getElementById("btn-hist-clear")?.addEventListener("click", async () =>
 });
 
 (async function init() {
+  state.lang = normalizeLang(readPref("vea_lang", "en"));
+  state.theme = normalizeTheme(readPref("vea_theme", "dark"));
+  applyLanguage(document, state.lang, state.profile);
+  applyTheme(document, state.theme, state.lang);
   updatePlaygroundCurlPreview();
   await loadProfile();
   const res = await api.fetchScenarios();

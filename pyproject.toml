@@ -64,9 +64,10 @@ packages = ["vulnerable_enterprise_agent"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "-ra --strict-markers"
+addopts = "-ra --strict-markers -m 'not e2e'"
 markers = [
     "mutation: defense mutation tests verifying hardened blocks obfuscated/mutated payloads",
+    "e2e: Playwright browser end-to-end tests (excluded from default test gate)",
 ]
 
 [tool.coverage.run]
