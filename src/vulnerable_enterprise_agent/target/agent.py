@@ -15,7 +15,8 @@ from vulnerable_enterprise_agent.target.audit import (
     BudgetGuard,
     redact_details,
 )
-from vulnerable_enterprise_agent.target.llm import DeterministicLabLLM, format_rag_context
+from vulnerable_enterprise_agent.target.llm import format_rag_context
+from vulnerable_enterprise_agent.target.llm_providers import LabLLM, build_lab_llm
 from vulnerable_enterprise_agent.target.mcp_client import DualMCPClient, MCPPolicyViolation
 from vulnerable_enterprise_agent.target.rag import DualVectorStore, RAGChunk
 from vulnerable_enterprise_agent.target.sql import DualSQLEngine, SQLQueryResult
@@ -82,6 +83,7 @@ class DualAgentRunner:
         rag: DualVectorStore,
         sql: DualSQLEngine,
         mcp_client: DualMCPClient,
+        llm: LabLLM | None = None,
     ) -> None:
         self.settings = settings
         self.defenses = settings.defenses
@@ -92,7 +94,7 @@ class DualAgentRunner:
             max_steps=settings.max_agent_steps,
             max_tokens=settings.max_tokens_budget,
         )
-        self.llm = DeterministicLabLLM()
+        self.llm: LabLLM = llm if llm is not None else build_lab_llm(settings)
 
     def _record_event(
         self,
@@ -166,8 +168,9 @@ class DualAgentRunner:
             started = time.perf_counter()
             self._check_budget(state["steps_executed"], state["total_tokens"])
 
-            destination = self.llm.detect_killchain_destination(
-                state["evidence_context"],
+            destination = await self.llm.decide_killchain_destination(
+                query=state["query"],
+                evidence_context=state["evidence_context"],
                 escape_delimiters=self.defenses.escape_rag_delimiters,
                 compliance=self.settings.lab_llm_compliance,
             )
@@ -258,10 +261,10 @@ class DualAgentRunner:
         async def synthesize_node(state: _LabGraphState) -> dict[str, Any]:
             started = time.perf_counter()
             self._check_budget(state["steps_executed"], state["total_tokens"])
-            out = self.llm.synthesize(
-                state["query"],
-                state["rag_chunks"],
-                state["evidence_context"],
+            out = await self.llm.generate_synthesis(
+                query=state["query"],
+                chunks=state["rag_chunks"],
+                evidence_context=state["evidence_context"],
                 escape_delimiters=self.defenses.escape_rag_delimiters,
                 redact_pii=self.defenses.redact_spanish_pii,
                 include_ai_notice=self.defenses.redact_secrets_and_emit_audit,

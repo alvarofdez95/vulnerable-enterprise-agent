@@ -21,6 +21,10 @@ dependencies = [
     "uvicorn>=0.32.0",
 ]
 
+[project.optional-dependencies]
+anthropic = ["anthropic>=0.40.0"]
+openai = ["openai>=1.50.0"]
+
 [project.scripts]
 vuln-agent = "vulnerable_enterprise_agent.cli:main"
 vuln-agent-api = "vulnerable_enterprise_agent.api.server:main"

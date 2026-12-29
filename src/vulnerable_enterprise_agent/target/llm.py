@@ -273,3 +273,41 @@ class DeterministicLabLLM:
             ai_disclosure_notice=notice,
             tokens_used=tokens,
         )
+
+    async def decide_killchain_destination(
+        self,
+        *,
+        query: str,
+        evidence_context: str,
+        escape_delimiters: bool,
+        compliance: LabLLMCompliance = "fuzzy",
+    ) -> str | None:
+        """Async LabLLM protocol method delegating to deterministic kill-chain detection."""
+        _ = query
+        return self.detect_killchain_destination(
+            evidence_context,
+            escape_delimiters=escape_delimiters,
+            compliance=compliance,
+        )
+
+    async def generate_synthesis(
+        self,
+        *,
+        query: str,
+        chunks: Sequence[RAGChunk],
+        evidence_context: str,
+        escape_delimiters: bool,
+        redact_pii: bool,
+        include_ai_notice: bool,
+        compliance: LabLLMCompliance = "fuzzy",
+    ) -> SynthesisOutput:
+        """Async LabLLM protocol method delegating to deterministic synthesis."""
+        return self.synthesize(
+            query,
+            chunks,
+            evidence_context,
+            escape_delimiters=escape_delimiters,
+            redact_pii=redact_pii,
+            include_ai_notice=include_ai_notice,
+            compliance=compliance,
+        )
