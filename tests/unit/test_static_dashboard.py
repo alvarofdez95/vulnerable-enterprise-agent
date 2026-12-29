@@ -12,7 +12,15 @@ from vulnerable_enterprise_agent.api.dashboard import get_static_dir, render_das
 from vulnerable_enterprise_agent.config import Settings
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-EXPECTED_STATIC_FILES = ("index.html", "styles.css", "app.js", "api.js", "flags.js", "render.js")
+EXPECTED_STATIC_FILES = (
+    "index.html",
+    "styles.css",
+    "app.js",
+    "api.js",
+    "flags.js",
+    "render.js",
+    "sanitize.js",
+)
 
 
 def test_static_assets_served_over_http_with_zero_inline_blocks() -> None:
