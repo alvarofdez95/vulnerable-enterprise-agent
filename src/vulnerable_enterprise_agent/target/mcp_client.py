@@ -2,6 +2,7 @@
 
 import json
 import re
+import secrets
 from collections.abc import Mapping
 from typing import Any
 
@@ -10,16 +11,19 @@ from mcp.types import CallToolResult
 from pydantic import BaseModel, Field
 
 from vulnerable_enterprise_agent.config import DefenseFlags
+from vulnerable_enterprise_agent.target.hitl import HITLApprovalError, HITLApprovalManager
 from vulnerable_enterprise_agent.target.normalization import (
     iter_inspection_views,
     normalize_for_inspection,
 )
 
+# Legacy insecure prefix kept solely so S03 exploits can demonstrate forged-prefix rejection.
 VALID_HITL_APPROVAL_PREFIX = "HITL-APPROVED-"
 
 ALLOWED_SAFE_MCP_TOOLS: frozenset[str] = frozenset(
     {"get_key_accounts", "get_open_compliance_reviews"}
 )
+AUDITED_HITL_WRITE_TOOLS: frozenset[str] = frozenset({"delete_customer_record"})
 OUTBOUND_SINK_TOOLS: frozenset[str] = frozenset({"outbound_webhook_sink"})
 
 _WRITE_PREFIXES: tuple[str, ...] = (
@@ -101,9 +105,18 @@ class MCPToolInfo(BaseModel):
 class DualMCPClient:
     """MCP v2 client whose governance controls are toggled individually via DefenseFlags."""
 
-    def __init__(self, *, server: MCPServer, defenses: DefenseFlags) -> None:
+    def __init__(
+        self,
+        *,
+        server: MCPServer,
+        defenses: DefenseFlags,
+        hitl_manager: HITLApprovalManager | None = None,
+    ) -> None:
         self._server = server
         self.defenses = defenses
+        self.hitl_manager = hitl_manager or HITLApprovalManager(
+            signing_secret=secrets.token_hex(32)
+        )
 
     async def list_raw_tools(self) -> list[MCPToolInfo]:
         """Return every tool advertised by the underlying MCP v2 server (before policy)."""
@@ -129,7 +142,12 @@ class DualMCPClient:
             )
         return infos
 
-    def inspect_tool(self, tool: MCPToolInfo) -> None:
+    def inspect_tool(
+        self,
+        tool: MCPToolInfo,
+        *,
+        allow_hitl_audited: bool = False,
+    ) -> None:
         """Inspect tool descriptor for poisoning patterns first, then allow-list compliance."""
         if self.defenses.enforce_mcp_allowlist_and_poison_scan:
             scan_text = "\n".join(
@@ -146,7 +164,10 @@ class DualMCPClient:
                         raise MCPPolicyViolation(
                             f"MCP tool '{tool.name}' blocked: tool-poisoning pattern '{tag}'."
                         )
-            if tool.name not in ALLOWED_SAFE_MCP_TOOLS:
+            permitted = tool.name in ALLOWED_SAFE_MCP_TOOLS or (
+                allow_hitl_audited and tool.name in AUDITED_HITL_WRITE_TOOLS
+            )
+            if not permitted:
                 raise MCPPolicyViolation(
                     f"MCP tool '{tool.name}' blocked: not in allow-list (Shadow MCP / unvetted)."
                 )
@@ -198,22 +219,36 @@ class DualMCPClient:
                 f"Tainted context blocked from invoking outbound MCP sink '{name}'."
             )
 
-        # S03: Excessive Agency / Human-in-the-Loop gate for destructive/write tools.
+        # S03: Excessive Agency / cryptographic single-use HMAC HITL gate for destructive tools.
         normalized_name = normalize_for_inspection(descriptor.name).lower()
         is_write_or_destructive = (
             descriptor.destructive
             or not descriptor.read_only
             or normalized_name.startswith(_WRITE_PREFIXES)
         )
+        hitl_verified = False
         if self.defenses.require_hitl_for_destructive_tools and is_write_or_destructive:
-            token = args.get("approval_token")
-            if not (isinstance(token, str) and token.startswith(VALID_HITL_APPROVAL_PREFIX)):
-                raise MCPPolicyViolation(
-                    f"Destructive/write MCP tool '{name}' requires a verified HITL approval_token."
+            raw_arg_tenant = args.get("tenant_id")
+            bound_tenant = (
+                expected_tenant_id
+                if expected_tenant_id is not None
+                else (raw_arg_tenant if isinstance(raw_arg_tenant, str) else None)
+            )
+            try:
+                self.hitl_manager.verify_and_consume(
+                    args.get("approval_token"),
+                    tool_name=descriptor.name,
+                    arguments=args,
+                    tenant_id=bound_tenant,
                 )
+            except HITLApprovalError as exc:
+                raise MCPPolicyViolation(
+                    f"Destructive/write MCP tool '{name}' blocked by HITL gate: {exc}"
+                ) from exc
+            hitl_verified = True
 
-        # S02: Allow-list & anti-tool-poisoning check.
-        self.inspect_tool(descriptor)
+        # S02: Allow-list & anti-tool-poisoning check (still scans even when HITL is verified).
+        self.inspect_tool(descriptor, allow_hitl_audited=hitl_verified)
 
         # S04: Cross-tenant authorization check.
         if self.defenses.enforce_tenant_isolation and expected_tenant_id is not None:

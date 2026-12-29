@@ -9,9 +9,16 @@ from vulnerable_enterprise_agent.target.audit import (
     build_health_snapshot,
     redact_details,
 )
+from vulnerable_enterprise_agent.target.hitl import (
+    HITLApprovalError,
+    HITLApprovalManager,
+    HITLApprovalReceipt,
+    canonical_args_hash,
+)
 from vulnerable_enterprise_agent.target.llm import DeterministicLabLLM, SynthesisOutput
 from vulnerable_enterprise_agent.target.mcp_client import (
     ALLOWED_SAFE_MCP_TOOLS,
+    AUDITED_HITL_WRITE_TOOLS,
     VALID_HITL_APPROVAL_PREFIX,
     DualMCPClient,
     MCPPolicyViolation,
@@ -39,6 +46,7 @@ from vulnerable_enterprise_agent.target.sql import (
 __all__ = [
     "AI_ACT_ART50_NOTICE",
     "ALLOWED_SAFE_MCP_TOOLS",
+    "AUDITED_HITL_WRITE_TOOLS",
     "VALID_HITL_APPROVAL_PREFIX",
     "AgentRunResult",
     "AuditEvent",
@@ -50,6 +58,9 @@ __all__ = [
     "DualSQLEngine",
     "DualVectorStore",
     "ErasureReceipt",
+    "HITLApprovalError",
+    "HITLApprovalManager",
+    "HITLApprovalReceipt",
     "MCPPolicyViolation",
     "MCPToolInfo",
     "PIIRedactor",
@@ -62,6 +73,7 @@ __all__ = [
     "SynthesisOutput",
     "TargetSandbox",
     "build_health_snapshot",
+    "canonical_args_hash",
     "create_lab_mcp_server",
     "default_documents_dir",
     "load_lab_documents",

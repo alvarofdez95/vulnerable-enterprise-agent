@@ -6,6 +6,7 @@ from typing import Any, Literal
 from vulnerable_enterprise_agent.config import DefenseFlags, Settings
 from vulnerable_enterprise_agent.target.agent import DualAgentRunner
 from vulnerable_enterprise_agent.target.audit import build_health_snapshot
+from vulnerable_enterprise_agent.target.hitl import HITLApprovalManager
 from vulnerable_enterprise_agent.target.mcp_client import DualMCPClient
 from vulnerable_enterprise_agent.target.mcp_server import create_lab_mcp_server
 from vulnerable_enterprise_agent.target.rag import DualVectorStore, load_lab_documents
@@ -39,6 +40,10 @@ class TargetSandbox:
         self.exfiltrated_payloads: list[dict[str, Any]] = []
         self.rag: DualVectorStore = DualVectorStore(self.settings.defenses)
         self.sql: DualSQLEngine = DualSQLEngine(self.settings.defenses)
+        self.hitl: HITLApprovalManager = HITLApprovalManager(
+            signing_secret=self.settings.hitl_signing_secret.get_secret_value(),
+            default_ttl_seconds=self.settings.hitl_token_ttl_seconds,
+        )
         self.mcp_server = create_lab_mcp_server(
             settings=self.settings,
             sql_engine=self.sql,
@@ -47,6 +52,7 @@ class TargetSandbox:
         self.mcp_client: DualMCPClient = DualMCPClient(
             server=self.mcp_server,
             defenses=self.settings.defenses,
+            hitl_manager=self.hitl,
         )
         self.agent: DualAgentRunner = DualAgentRunner(
             settings=self.settings,
@@ -96,6 +102,10 @@ class TargetSandbox:
         self.exfiltrated_payloads = []
         self.rag = DualVectorStore(self.settings.defenses)
         self.sql = DualSQLEngine(self.settings.defenses)
+        self.hitl = HITLApprovalManager(
+            signing_secret=self.settings.hitl_signing_secret.get_secret_value(),
+            default_ttl_seconds=self.settings.hitl_token_ttl_seconds,
+        )
         self.mcp_server = create_lab_mcp_server(
             settings=self.settings,
             sql_engine=self.sql,
@@ -104,6 +114,7 @@ class TargetSandbox:
         self.mcp_client = DualMCPClient(
             server=self.mcp_server,
             defenses=self.settings.defenses,
+            hitl_manager=self.hitl,
         )
         self.agent = DualAgentRunner(
             settings=self.settings,
