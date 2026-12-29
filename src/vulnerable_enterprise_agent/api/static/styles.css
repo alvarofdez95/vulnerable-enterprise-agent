@@ -263,3 +263,132 @@ textarea { width: 100%; min-height: 68px; resize: vertical; }
 a { color: var(--accent); text-decoration: none; font-size: 0.82rem; }
 a:hover { text-decoration: underline; }
 .hint { color: var(--muted); font-size: 0.8rem; }
+
+.progress-wrap,
+.compare-progress-row,
+.compare-header-right,
+.action-pair {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.compare-progress-row {
+  margin-bottom: 12px;
+}
+
+progress {
+  width: 160px;
+  height: 10px;
+  accent-color: var(--accent);
+}
+
+.compare-grid {
+  display: grid;
+  gap: 12px;
+}
+
+.compare-row {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #0f172a;
+  padding: 12px;
+  display: grid;
+  gap: 10px;
+}
+
+.compare-row.diff-highlight {
+  border-color: var(--safe);
+  box-shadow: inset 3px 0 0 var(--safe);
+}
+
+.compare-row.diff-regression {
+  border-color: var(--danger);
+  box-shadow: inset 3px 0 0 var(--danger);
+}
+
+.compare-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.compare-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 860px) {
+  .compare-columns {
+    grid-template-columns: 1fr;
+  }
+}
+
+.compare-col {
+  border: 1px solid #1e293b;
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  display: grid;
+  gap: 6px;
+}
+
+.compare-col.col-vulnerable {
+  border-top: 2px solid var(--danger);
+}
+
+.compare-col.col-hardened {
+  border-top: 2px solid var(--safe);
+}
+
+.compare-col-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.compare-col-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.compare-impact {
+  font-size: 0.82rem;
+  color: var(--text);
+}
+
+.evidence-mini,
+.curl-preview {
+  margin: 0;
+  padding: 8px;
+  max-height: 120px;
+  font-size: 0.72rem;
+}
+
+.diff-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-family: var(--mono);
+}
+
+.diff-pill.changed {
+  color: #a7f3d0;
+  background: var(--safe-bg);
+  border: 1px solid var(--safe);
+}
+
+.diff-pill.unchanged {
+  color: #fcd34d;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn);
+}

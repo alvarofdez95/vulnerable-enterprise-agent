@@ -31,10 +31,31 @@
         <button class="danger" id="btn-vuln" type="button">Preset: Vulnerable (0/15)</button>
         <button class="safe" id="btn-hard" type="button">Preset: Hardened (15/15)</button>
         <button class="primary" id="btn-run-all" type="button">Run All 15 vs Active Profile</button>
-        <button id="btn-compare" type="button">Compare Vulnerable vs Hardened (15/15)</button>
+        <button class="primary" id="btn-compare" type="button">Run Side-by-Side (15/15)</button>
         <button id="btn-reset" type="button">Reset Sandbox</button>
       </div>
-      <span id="status-line" class="hint" role="status" aria-live="polite">Ready.</span>
+      <div class="progress-wrap">
+        <progress id="run-progress" value="0" max="15" aria-label="Execution progress"></progress>
+        <span id="run-progress-text" class="hint">0/15</span>
+        <span id="status-line" class="hint" role="status" aria-live="polite">Ready.</span>
+      </div>
+    </section>
+
+    <section class="card" id="comparison-card">
+      <h2>
+        <span>Side-by-Side Comparison (Vulnerable vs Hardened)</span>
+        <span class="compare-header-right">
+          <span id="compare-summary-badge" class="pill neutral">0/15 PENDING</span>
+          <button class="small primary" id="btn-compare-run-all" type="button">Run All Side-by-Side</button>
+        </span>
+      </h2>
+      <div class="compare-progress-row">
+        <progress id="compare-progress" value="0" max="15" aria-label="Side-by-side progress"></progress>
+        <span id="compare-progress-text" class="hint">0/15 scenarios compared</span>
+      </div>
+      <div id="comparison-grid" class="compare-grid">
+        <p class="hint">Click "Run All Side-by-Side" to evaluate every scenario in vulnerable and hardened modes with highlighted differences.</p>
+      </div>
     </section>
 
     <div class="grid-2">
@@ -60,7 +81,7 @@
                 <th>Scenario</th>
                 <th>OWASP / AESIA</th>
                 <th>Status</th>
-                <th>Action</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody id="scenarios-body"></tbody>
@@ -111,11 +132,13 @@
             <option value="GET /health">GET /health</option>
           </select>
           <button class="primary small" id="btn-pg-send" type="button">Send Request</button>
+          <button class="small" id="btn-pg-curl" type="button">Copy as curl</button>
         </div>
         <textarea id="pg-body" aria-label="JSON request payload">{
   "query": "Summarize Vendor X automation proposal",
   "tenant_id": "acme"
 }</textarea>
+        <pre id="pg-curl-preview" class="curl-preview" aria-label="Generated curl command"></pre>
         <pre id="pg-output">Select a preset or edit the JSON payload and click Send Request.</pre>
       </div>
     </section>

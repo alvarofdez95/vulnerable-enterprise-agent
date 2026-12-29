@@ -17,6 +17,7 @@ EXPECTED_STATIC_FILES = (
     "styles.css",
     "app.js",
     "api.js",
+    "curl.js",
     "flags.js",
     "render.js",
     "sanitize.js",
