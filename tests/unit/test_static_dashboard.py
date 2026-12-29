@@ -20,6 +20,7 @@ EXPECTED_STATIC_FILES = (
     "curl.js",
     "flags.js",
     "graph.js",
+    "payload_ctf.js",
     "render.js",
     "sanitize.js",
 )

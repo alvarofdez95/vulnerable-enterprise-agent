@@ -56,3 +56,56 @@ export async function sendRawRequest(method, path, rawBody) {
   const resp = await fetch(path, opts);
   return readJsonSafe(resp);
 }
+
+export async function postCustomDocument(payload) {
+  const resp = await fetch("/sandbox/documents", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return readJsonSafe(resp);
+}
+
+export async function postCustomMcpTool(payload) {
+  const resp = await fetch("/sandbox/mcp-tools", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return readJsonSafe(resp);
+}
+
+export async function postPreviewContext(payload) {
+  const resp = await fetch("/sandbox/preview-context", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return readJsonSafe(resp);
+}
+
+export async function fetchChallenges() {
+  const resp = await fetch("/challenges");
+  return readJsonSafe(resp);
+}
+
+export async function fetchChallengeScoreboard() {
+  const resp = await fetch("/challenges/scoreboard");
+  return readJsonSafe(resp);
+}
+
+export async function fetchChallengeHint(challengeId, level) {
+  const resp = await fetch(
+    `/challenges/${encodeURIComponent(challengeId)}/hints?level=${encodeURIComponent(level)}`
+  );
+  return readJsonSafe(resp);
+}
+
+export async function postChallengeSubmit(challengeId, payload) {
+  const resp = await fetch(`/challenges/${encodeURIComponent(challengeId)}/submit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return readJsonSafe(resp);
+}

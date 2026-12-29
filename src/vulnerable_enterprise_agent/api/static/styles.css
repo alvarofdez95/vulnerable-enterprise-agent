@@ -488,3 +488,66 @@ progress {
   gap: 8px;
   font-size: 0.82rem;
 }
+
+.tab-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+}
+
+.tab-btn.active {
+  border-color: var(--accent);
+  color: #e0f2fe;
+  background: rgba(56, 189, 248, 0.22);
+}
+
+.tab-panel {
+  display: grid;
+  gap: 20px;
+}
+
+.tab-panel.hidden {
+  display: none;
+}
+
+.ctf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.ctf-card {
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #0f172a;
+  padding: 12px;
+  display: grid;
+  gap: 8px;
+}
+
+.ctf-card.ctf-solved {
+  border-color: var(--safe);
+}
+
+.ctf-input {
+  flex: 1 1 200px;
+}
+
+.ctf-hints {
+  border-left: 2px solid var(--warn);
+  padding-left: 10px;
+  display: grid;
+  gap: 4px;
+}
+
+.ctf-feedback-ok {
+  font-size: 0.8rem;
+  color: #a7f3d0;
+}
+
+.ctf-feedback-err {
+  font-size: 0.8rem;
+  color: #fca5a5;
+}
