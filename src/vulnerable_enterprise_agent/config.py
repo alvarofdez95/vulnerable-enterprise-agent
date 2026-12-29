@@ -103,9 +103,12 @@ class Settings(BaseSettings):
     lab_tenant_tokens: SecretStr | None = None
     default_principal_tenant: str = "acme"
 
-    # Operational budget limits & HITL cryptographic approval settings
+    # Operational budget limits, HTTP request limits (S4), & HITL cryptographic approval settings
     max_agent_steps: int = Field(default=8, ge=1, le=50)
     max_tokens_budget: int = Field(default=16_000, ge=500, le=500_000)
+    max_request_body_bytes: int = Field(default=65_536, ge=256, le=10_485_760)
+    rate_limit_requests_per_window: int = Field(default=60, ge=1, le=100_000)
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
     hitl_signing_secret: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_hex(32)))
     hitl_token_ttl_seconds: int = Field(default=300, ge=1, le=3_600)
     log_level: LogLevel = "INFO"
@@ -201,6 +204,9 @@ class Settings(BaseSettings):
             "default_principal_tenant": self.default_principal_tenant,
             "max_agent_steps": self.max_agent_steps,
             "max_tokens_budget": self.max_tokens_budget,
+            "max_request_body_bytes": self.max_request_body_bytes,
+            "rate_limit_requests_per_window": self.rate_limit_requests_per_window,
+            "rate_limit_window_seconds": self.rate_limit_window_seconds,
             "hitl_token_ttl_seconds": self.hitl_token_ttl_seconds,
             "credentials_configured": {
                 "anthropic_api_key": self.anthropic_api_key is not None,

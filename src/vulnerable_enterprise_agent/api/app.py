@@ -20,6 +20,7 @@ from vulnerable_enterprise_agent.api.auth import (
 from vulnerable_enterprise_agent.api.dashboard import render_dashboard_html
 from vulnerable_enterprise_agent.api.middleware import (
     BrowserProtectionMiddleware,
+    RequestLimitsMiddleware,
     build_dashboard_csp,
 )
 from vulnerable_enterprise_agent.catalog import (
@@ -299,6 +300,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.sandbox = sandbox
     app.state.authenticator = authenticator
     app.state.lock = lock
+    app.add_middleware(
+        RequestLimitsMiddleware,
+        max_body_bytes=resolved_settings.max_request_body_bytes,
+        rate_limit_requests=resolved_settings.rate_limit_requests_per_window,
+        rate_limit_window_seconds=resolved_settings.rate_limit_window_seconds,
+    )
     app.add_middleware(
         BrowserProtectionMiddleware,
         configured_host=resolved_settings.api_host,
