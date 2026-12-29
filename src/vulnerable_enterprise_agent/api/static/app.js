@@ -3,6 +3,7 @@
 import * as api from "./api.js";
 import { buildPlaygroundCurl, buildScenarioCurl, copyTextToClipboard } from "./curl.js";
 import { PRESETS } from "./flags.js";
+import { renderAgentGraphView } from "./graph.js";
 import {
   renderForensicView,
   renderProfileView,
@@ -254,9 +255,32 @@ async function sendPlayground() {
     const res = await api.sendRawRequest(req.method, req.path, req.rawBody);
     statusEl.textContent = `HTTP ${res.status} ${res.statusText}`;
     outputEl.textContent = res.data !== null ? JSON.stringify(res.data, null, 2) : res.text;
+    if (req.method === "POST" && req.path === "/research" && res.ok && res.data) {
+      renderAgentGraphView(document, res.data);
+    }
   } catch (err) {
     statusEl.textContent = "Request failed";
     outputEl.textContent = String(err);
+  }
+}
+
+async function traceAgentPreset(presetKey) {
+  const preset = PRESETS[presetKey];
+  if (!preset) return;
+  const [, body] = preset;
+  setStatus(`Tracing ${presetKey.toUpperCase()} execution graph against active profile...`);
+  const res = await api.sendRawRequest("POST", "/research", JSON.stringify(body));
+  if (res.ok && res.data) {
+    renderAgentGraphView(document, res.data);
+    renderForensicView(
+      document,
+      `Traced ${presetKey.toUpperCase()} agent run (${res.data.run_id})`,
+      `mode=${res.data.security_mode} | tainted=${res.data.context_tainted} | exfil_blocked=${res.data.exfiltration_blocked}`,
+      res.data
+    );
+    setStatus(`Trace complete for ${presetKey.toUpperCase()}.`);
+  } else {
+    setStatus(`Trace failed (HTTP ${res.status}).`);
   }
 }
 
@@ -265,6 +289,8 @@ document.getElementById("btn-hard")?.addEventListener("click", () => updateProfi
 document.getElementById("btn-run-all")?.addEventListener("click", runAllActive);
 document.getElementById("btn-compare")?.addEventListener("click", runSideBySideAll);
 document.getElementById("btn-compare-run-all")?.addEventListener("click", runSideBySideAll);
+document.getElementById("btn-trace-s10")?.addEventListener("click", () => traceAgentPreset("s10"));
+document.getElementById("btn-trace-s01")?.addEventListener("click", () => traceAgentPreset("s01"));
 document.getElementById("btn-reset")?.addEventListener("click", resetSandbox);
 document.getElementById("btn-pg-send")?.addEventListener("click", sendPlayground);
 document.getElementById("pg-endpoint")?.addEventListener("change", updatePlaygroundCurlPreview);
