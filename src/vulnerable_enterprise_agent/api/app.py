@@ -9,6 +9,7 @@ from typing import Annotated, Any, Literal, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse, Response
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from vulnerable_enterprise_agent import __version__
@@ -17,7 +18,7 @@ from vulnerable_enterprise_agent.api.auth import (
     LabPrincipal,
     enforce_principal_tenant,
 )
-from vulnerable_enterprise_agent.api.dashboard import render_dashboard_html
+from vulnerable_enterprise_agent.api.dashboard import get_static_dir, render_dashboard_html
 from vulnerable_enterprise_agent.api.middleware import (
     BrowserProtectionMiddleware,
     RequestLimitsMiddleware,
@@ -334,6 +335,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         BrowserProtectionMiddleware,
         configured_host=resolved_settings.api_host,
     )
+    app.mount("/static", StaticFiles(directory=str(get_static_dir())), name="static")
 
     @app.get("/", response_class=HTMLResponse, tags=["dashboard"])
     async def get_dashboard() -> HTMLResponse:
