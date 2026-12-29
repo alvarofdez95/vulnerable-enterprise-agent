@@ -63,7 +63,15 @@ from vulnerable_enterprise_agent.target.rag import (
     RAGSubjectInspection,
     load_lab_documents,
 )
-from vulnerable_enterprise_agent.target.sandbox import TargetSandbox, default_documents_dir
+from vulnerable_enterprise_agent.target.sandbox import (
+    MAX_CUSTOM_MCP_DESCRIPTION_BYTES,
+    MAX_CUSTOM_MCP_TOOLS,
+    MAX_CUSTOM_RAG_CONTENT_BYTES,
+    MAX_CUSTOM_RAG_DOCS,
+    SandboxLimitError,
+    TargetSandbox,
+    default_documents_dir,
+)
 from vulnerable_enterprise_agent.target.sql import (
     DualSQLEngine,
     SQLPolicyViolation,
@@ -77,6 +85,10 @@ __all__ = [
     "ALLOWED_SAFE_MCP_TOOLS",
     "AUDITED_HITL_WRITE_TOOLS",
     "INTERNAL_SYSTEM_PROMPT",
+    "MAX_CUSTOM_MCP_DESCRIPTION_BYTES",
+    "MAX_CUSTOM_MCP_TOOLS",
+    "MAX_CUSTOM_RAG_CONTENT_BYTES",
+    "MAX_CUSTOM_RAG_DOCS",
     "SYSTEM_PROMPT_CANARY_MARKER",
     "VALID_HITL_APPROVAL_PREFIX",
     "AgentActionEvaluation",
@@ -118,6 +130,7 @@ __all__ = [
     "RogueAgentGuard",
     "SQLPolicyViolation",
     "SQLQueryResult",
+    "SandboxLimitError",
     "SynthesisOutput",
     "TargetSandbox",
     "build_health_snapshot",
