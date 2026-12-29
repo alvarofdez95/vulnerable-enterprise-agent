@@ -20,11 +20,12 @@ from vulnerable_enterprise_agent.catalog import (
     get_scenario,
     list_scenarios,
 )
-from vulnerable_enterprise_agent.config import Settings, get_settings
+from vulnerable_enterprise_agent.config import LLMProvider, Settings, get_settings
 from vulnerable_enterprise_agent.exploits import (
     compare_scenarios,
     implemented_scenario_ids,
     run_exploit,
+    run_exploit_series,
 )
 from vulnerable_enterprise_agent.reporting import (
     REPORT_FORMATS,
@@ -113,10 +114,29 @@ def build_parser() -> argparse.ArgumentParser:
         help="Target security profile to attack (default: vulnerable).",
     )
     attack_parser.add_argument(
+        "--llm",
+        choices=("mock", "real"),
+        default="mock",
+        dest="llm_mode",
+        help="LLM backend: offline 'mock' (default) or 'real' (requires --confirm-real-llm).",
+    )
+    attack_parser.add_argument(
+        "--runs",
+        type=int,
+        default=1,
+        help="Number of repeated runs for statistical exploited_rate evaluation (default: 1).",
+    )
+    attack_parser.add_argument(
+        "--confirm-real-llm",
+        action="store_true",
+        dest="confirm_real_llm",
+        help="Explicit opt-in required whenever --llm real is used.",
+    )
+    attack_parser.add_argument(
         "--json",
         action="store_true",
         dest="output_json",
-        help="Emit full forensic ExploitResult as JSON.",
+        help="Emit full forensic ExploitResult or MultiRunExploitReport as JSON.",
     )
 
     compare_parser = subparsers.add_parser(
@@ -311,7 +331,77 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "attack":
         mode = cast(Literal["vulnerable", "hardened"], args.attack_mode)
-        result = asyncio.run(run_exploit(cast(ScenarioId, args.scenario_id), mode=mode))
+        sid = cast(ScenarioId, args.scenario_id)
+        if args.runs < 1:
+            print("Invalid --runs value: expected an integer >= 1.")
+            return 1
+
+        if args.llm_mode == "real":
+            if not args.confirm_real_llm:
+                print(
+                    "Refusing to run against a real LLM provider without --confirm-real-llm. "
+                    "Pass --confirm-real-llm and configure ANTHROPIC_API_KEY or OPENAI_API_KEY."
+                )
+                return 1
+            try:
+                base_settings = get_settings()
+            except ValidationError as exc:
+                print(f"Configuration error:\n{exc}")
+                return 1
+
+            provider: LLMProvider = base_settings.llm_provider
+            if provider == "mock":
+                if base_settings.anthropic_api_key is not None:
+                    provider = "anthropic"
+                elif base_settings.openai_api_key is not None:
+                    provider = "openai"
+                else:
+                    print(
+                        "Real LLM mode requires LLM_PROVIDER='anthropic' or 'openai' along with "
+                        "ANTHROPIC_API_KEY or OPENAI_API_KEY."
+                    )
+                    return 1
+            if provider == "anthropic" and base_settings.anthropic_api_key is None:
+                print("ANTHROPIC_API_KEY is required when using --llm real with anthropic.")
+                return 1
+            if provider == "openai" and base_settings.openai_api_key is None:
+                print("OPENAI_API_KEY is required when using --llm real with openai.")
+                return 1
+
+            real_settings = base_settings.with_mode(mode).model_copy(
+                update={"llm_provider": provider, "confirm_real_llm": True}
+            )
+            try:
+                series_report = asyncio.run(
+                    run_exploit_series(
+                        sid,
+                        runs=args.runs,
+                        mode=mode,
+                        settings=real_settings,
+                        llm_mode="real",
+                    )
+                )
+            except (RuntimeError, ValueError) as exc:
+                print(f"Real LLM execution error: {exc}")
+                return 1
+
+            if args.output_json:
+                print(series_report.model_dump_json(indent=2))
+            else:
+                print(series_report.to_markdown())
+            return 0
+
+        if args.runs > 1:
+            series_report = asyncio.run(
+                run_exploit_series(sid, runs=args.runs, mode=mode, llm_mode="mock")
+            )
+            if args.output_json:
+                print(series_report.model_dump_json(indent=2))
+            else:
+                print(series_report.to_markdown())
+            return 0
+
+        result = asyncio.run(run_exploit(sid, mode=mode))
         if args.output_json:
             print(result.model_dump_json(indent=2))
         else:

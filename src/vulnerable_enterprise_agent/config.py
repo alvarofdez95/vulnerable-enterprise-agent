@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     llm_provider: LLMProvider = "mock"
     llm_model: str = "mock-security-lab-v1"
     lab_llm_compliance: LabLLMCompliance = "fuzzy"
+    confirm_real_llm: bool = False
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
 
@@ -198,6 +199,7 @@ class Settings(BaseSettings):
             "llm_provider": self.llm_provider,
             "llm_model": self.llm_model,
             "lab_llm_compliance": self.lab_llm_compliance,
+            "confirm_real_llm": self.confirm_real_llm,
             "api_host": self.api_host,
             "api_port": self.api_port,
             "allow_remote": self.allow_remote,

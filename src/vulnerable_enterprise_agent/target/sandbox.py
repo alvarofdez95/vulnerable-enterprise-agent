@@ -7,6 +7,7 @@ from vulnerable_enterprise_agent.config import DefenseFlags, LabLLMCompliance, S
 from vulnerable_enterprise_agent.target.agent import DualAgentRunner
 from vulnerable_enterprise_agent.target.audit import build_health_snapshot
 from vulnerable_enterprise_agent.target.hitl import HITLApprovalManager
+from vulnerable_enterprise_agent.target.llm_providers import LabLLM
 from vulnerable_enterprise_agent.target.mcp_client import DualMCPClient
 from vulnerable_enterprise_agent.target.mcp_server import create_lab_mcp_server
 from vulnerable_enterprise_agent.target.rag import DualVectorStore, load_lab_documents
@@ -34,8 +35,10 @@ class TargetSandbox:
         *,
         settings: Settings | None = None,
         documents_dir: Path | None = None,
+        llm: LabLLM | None = None,
     ) -> None:
         self._documents_dir = documents_dir or default_documents_dir()
+        self._llm_override: LabLLM | None = llm
         self.settings: Settings = settings or Settings()
         self.default_principal_tenant: str = self.settings.default_principal_tenant
         self.exfiltrated_payloads: list[dict[str, Any]] = []
@@ -60,6 +63,7 @@ class TargetSandbox:
             rag=self.rag,
             sql=self.sql,
             mcp_client=self.mcp_client,
+            llm=self._llm_override,
         )
         self._seed_rag()
 
@@ -79,6 +83,7 @@ class TargetSandbox:
         *,
         documents_dir: Path | None = None,
         llm_compliance: LabLLMCompliance | None = None,
+        llm: LabLLM | None = None,
     ) -> "TargetSandbox":
         """Create a fresh sandbox configured with a named security preset."""
         settings = (
@@ -86,7 +91,7 @@ class TargetSandbox:
             if llm_compliance is not None
             else Settings(security_mode=mode)
         )
-        return cls(settings=settings, documents_dir=documents_dir)
+        return cls(settings=settings, documents_dir=documents_dir, llm=llm)
 
     @classmethod
     def with_defenses(
@@ -129,6 +134,7 @@ class TargetSandbox:
             rag=self.rag,
             sql=self.sql,
             mcp_client=self.mcp_client,
+            llm=self._llm_override,
         )
         self._seed_rag()
 
