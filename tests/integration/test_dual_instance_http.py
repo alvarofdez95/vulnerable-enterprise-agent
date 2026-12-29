@@ -5,6 +5,7 @@ from pathlib import Path
 
 import httpx
 
+from vulnerable_enterprise_agent import __version__
 from vulnerable_enterprise_agent.api import create_app
 from vulnerable_enterprise_agent.catalog import SCENARIO_CATALOG
 from vulnerable_enterprise_agent.config import Settings
@@ -90,20 +91,32 @@ async def test_concurrent_http_requests_preserve_sandbox_consistency() -> None:
 
 
 def test_docker_and_compose_security_hardening_invariants() -> None:
-    """Ensure Dockerfile and docker-compose.yml preserve loopback-only and non-root safety."""
+    """Ensure Dockerfile and docker-compose.yml preserve safe-by-default and non-root safety."""
     dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
     compose = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     dockerignore = (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8")
 
-    # Dockerfile: multi-stage, locked uv sync, non-root user, healthcheck.
+    # Dockerfile: multi-stage, safe defaults (hardened, loopback, no ALLOW_REMOTE=true), non-root.
     assert "AS builder" in dockerfile
     assert "AS runtime" in dockerfile
+    assert f"ARG APP_VERSION={__version__}" in dockerfile
     assert "uv sync --locked --no-dev" in dockerfile
     assert "USER labuser" in dockerfile
     assert "HEALTHCHECK" in dockerfile
     assert "PYTHONDONTWRITEBYTECODE=1" in dockerfile
+    assert 'SECURITY_MODE="hardened"' in dockerfile
+    assert 'API_HOST="127.0.0.1"' in dockerfile
+    assert 'ALLOW_REMOTE="false"' in dockerfile
+    assert 'CMD ["vuln-agent-api"]' in dockerfile
+    assert 'API_HOST="0.0.0.0"' not in dockerfile
+    assert 'ALLOW_REMOTE="true"' not in dockerfile
+    assert "--allow-remote" not in dockerfile
 
-    # docker-compose.yml: loopback-only ports (:8001 vulnerable, :8002 hardened) & hardening flags.
+    # docker-compose.yml: version-derived image tag, loopback-only host ports, explicit overrides.
+    assert f"vulnerable-enterprise-agent:${{APP_VERSION:-{__version__}}}" in compose
+    assert 'API_HOST: "0.0.0.0"' in compose
+    assert 'ALLOW_REMOTE: "true"' in compose
+    assert "LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?" in compose
     assert '"127.0.0.1:8001:8000"' in compose
     assert '"127.0.0.1:8002:8000"' in compose
     assert "0.0.0.0:8001" not in compose

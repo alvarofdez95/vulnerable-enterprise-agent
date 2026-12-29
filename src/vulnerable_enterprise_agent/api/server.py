@@ -92,6 +92,13 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     app = create_app(settings=settings)
     auth_label = "enabled" if settings.lab_admin_token or settings.lab_viewer_token else "disabled"
+    if settings.security_mode != "hardened":
+        print(
+            f"WARNING: Running in INTENTIONALLY VULNERABLE lab profile "
+            f"(mode={settings.security_mode}, "
+            f"defenses={settings.defenses.enabled_count}/{settings.defenses.total_controls}). "
+            "Do NOT expose this instance on untrusted networks or load real secrets/PII."
+        )
     print(
         f"Starting Vulnerable Enterprise Agent Lab v{__version__} "
         f"[mode={settings.security_mode}, "

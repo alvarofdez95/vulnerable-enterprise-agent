@@ -76,6 +76,13 @@ def test_api_server_launches_uvicorn_with_validated_settings(
     assert "defenses=10/10" in out
     assert "auth=enabled" in out
     assert "lab-admin-cli-secret-9999" not in out
+    assert "INTENTIONALLY VULNERABLE" not in out
+
+    # Vulnerable mode emits an explicit startup safety warning.
+    vuln_code = server_module.main(["--mode", "vulnerable", "--port", "8001"])
+    vuln_out = capsys.readouterr().out
+    assert vuln_code == 0
+    assert "WARNING: Running in INTENTIONALLY VULNERABLE" in vuln_out
 
 
 def test_api_server_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
