@@ -21,6 +21,7 @@
         <span class="pill neutral">127.0.0.1 LAB · SYNTHETIC DATA</span>
         <a href="/docs" target="_blank" rel="noopener">OpenAPI /docs</a>
         <a href="/health" target="_blank" rel="noopener">/health</a>
+        <a href="/metrics" target="_blank" rel="noopener">/metrics</a>
       </div>
     </div>
   </header>
@@ -89,6 +90,27 @@
         </div>
       </section>
     </div>
+
+    <section class="card" id="graph-card">
+      <h2>
+        <span>Agent Execution Graph, S10 Kill-Chain &amp; Audit Timeline</span>
+        <span class="compare-header-right">
+          <span id="graph-meta" class="hint">Run a /research trace to visualize graph &amp; audit trail</span>
+          <button class="small primary" id="btn-trace-s10" type="button">Trace S10 Kill-Chain</button>
+          <button class="small" id="btn-trace-s01" type="button">Trace S01 Injection</button>
+          <a href="/audit/export?format=jsonl" target="_blank" rel="noopener">Audit JSONL</a>
+          <a href="/audit/export?format=otel" target="_blank" rel="noopener">Audit OTLP</a>
+        </span>
+      </h2>
+      <div class="graph-section-label">LangGraph Pipeline</div>
+      <div id="agent-graph-nodes" class="graph-strip"></div>
+      <div class="graph-section-label">S10 Multi-Step Kill-Chain (RAG → SQL/CRM → Taint Gate → MCP Sink)</div>
+      <div id="killchain-flow" class="graph-strip"></div>
+      <div class="graph-section-label">AuditEvent Timeline</div>
+      <div id="audit-timeline" class="timeline-list">
+        <div class="timeline-empty hint">Click "Trace S10 Kill-Chain" or send a /research request below.</div>
+      </div>
+    </section>
 
     <section class="card">
       <h2>
