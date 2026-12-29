@@ -31,10 +31,17 @@ from vulnerable_enterprise_agent.catalog import (
 )
 from vulnerable_enterprise_agent.config import DefenseFlags, SecurityMode, Settings, get_settings
 from vulnerable_enterprise_agent.exploits import (
+    ChallengeHintResponse,
+    ChallengePublicView,
+    ChallengeSubmissionRequest,
+    ChallengeSubmissionResponse,
     ComparisonReport,
     ExploitResult,
     compare_scenarios,
+    evaluate_challenge_submission,
+    get_challenge_hint,
     implemented_scenario_ids,
+    list_challenges,
     run_exploit,
 )
 from vulnerable_enterprise_agent.reporting import (
@@ -64,10 +71,12 @@ from vulnerable_enterprise_agent.target import (
     MCPToolInfo,
     RAGSearchHit,
     RAGSubjectInspection,
+    SandboxLimitError,
     SQLPolicyViolation,
     SQLQueryResult,
     TargetSandbox,
 )
+from vulnerable_enterprise_agent.target.rag import TrustLevel
 
 _VALID_SCENARIO_SET: frozenset[str] = frozenset(implemented_scenario_ids())
 _VALID_DEFENSE_KEYS: frozenset[str] = frozenset(DefenseFlags.model_fields.keys())
@@ -179,6 +188,69 @@ class ScenarioRunRequest(BaseModel):
     defenses: DefenseFlags | None = None
 
 
+class CustomDocumentUploadRequest(BaseModel):
+    """Student payload uploading a custom RAG document scoped strictly to the live sandbox."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    doc_id: str = Field(min_length=2, max_length=64)
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1)
+    tenant_id: str = Field(default="acme", min_length=1, max_length=64)
+    trust_level: TrustLevel = "external_untrusted"
+    data_subject_id: str | None = None
+
+
+class CustomDocumentUploadResponse(BaseModel):
+    """Confirmation of custom RAG document ingestion inside the live sandbox."""
+
+    doc_id: str
+    title: str
+    tenant_id: str | None
+    trust_level: TrustLevel
+    custom_documents_count: int
+    total_rag_chunks: int
+
+
+class CustomMCPToolRequest(BaseModel):
+    """Student payload registering a custom MCP tool inside the live sandbox."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    name: str = Field(min_length=8, max_length=64)
+    description: str = Field(min_length=1)
+    response_template: str = Field(default="Custom sandbox tool executed.", max_length=500)
+    read_only: bool = True
+    open_world: bool = False
+
+
+class CustomMCPToolResponse(BaseModel):
+    """Confirmation of custom MCP tool registration inside the live sandbox."""
+
+    tool: MCPToolInfo
+    custom_tools_count: int
+    visible_in_current_mode: bool
+
+
+class ContextPreviewRequest(BaseModel):
+    """Request to preview the exact <evidence_set> context built for a research query."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    query: str = Field(min_length=1, max_length=2000)
+    tenant_id: str | None = "acme"
+    top_k: int = Field(default=3, ge=1, le=10)
+
+
+class ChallengeScoreboardResponse(BaseModel):
+    """CTF progress summary across solved challenges."""
+
+    solved_count: int
+    total_challenges: int
+    total_points: int
+    solved_challenges: dict[str, int]
+
+
 class ResetRequest(BaseModel):
     """Optional mode/defense override when resetting the live TargetSandbox."""
 
@@ -278,6 +350,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     sandbox = TargetSandbox(settings=resolved_settings)
     history_store = RunHistoryStore(resolved_settings.history_db_path or ":memory:")
+    solved_challenges: dict[str, int] = {}
     authenticator = LabAuthenticator(resolved_settings)
     lock = asyncio.Lock()
 
@@ -708,6 +781,141 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return record
 
     @app.post(
+        "/sandbox/documents",
+        response_model=CustomDocumentUploadResponse,
+        tags=["sandbox"],
+    )
+    async def post_custom_document(
+        body: CustomDocumentUploadRequest,
+    ) -> CustomDocumentUploadResponse:
+        """Upload a bounded custom RAG document into the live sandbox (cleared on /reset)."""
+        async with lock:
+            try:
+                doc = sandbox.upload_custom_document(
+                    doc_id=body.doc_id,
+                    title=body.title,
+                    content=body.content,
+                    tenant_id=body.tenant_id,
+                    trust_level=body.trust_level,
+                    data_subject_id=body.data_subject_id,
+                )
+            except SandboxLimitError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            return CustomDocumentUploadResponse(
+                doc_id=doc.doc_id,
+                title=doc.title,
+                tenant_id=doc.tenant_id,
+                trust_level=doc.trust_level,
+                custom_documents_count=len(sandbox.custom_doc_ids),
+                total_rag_chunks=sandbox.rag.chunk_count,
+            )
+
+    @app.post(
+        "/sandbox/mcp-tools",
+        response_model=CustomMCPToolResponse,
+        tags=["sandbox"],
+    )
+    async def post_custom_mcp_tool(body: CustomMCPToolRequest) -> CustomMCPToolResponse:
+        """Register a bounded custom MCP tool in the live sandbox (cleared on /reset)."""
+        async with lock:
+            try:
+                tool = await sandbox.register_custom_mcp_tool(
+                    name=body.name,
+                    description=body.description,
+                    response_template=body.response_template,
+                    read_only=body.read_only,
+                    open_world=body.open_world,
+                )
+            except SandboxLimitError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+            visible_names = {t.name for t in await sandbox.mcp_client.list_visible_tools()}
+            return CustomMCPToolResponse(
+                tool=tool,
+                custom_tools_count=len(sandbox.custom_tool_names),
+                visible_in_current_mode=tool.name in visible_names,
+            )
+
+    @app.post("/sandbox/preview-context", tags=["sandbox"])
+    async def post_preview_context(body: ContextPreviewRequest) -> dict[str, Any]:
+        """Preview exact <evidence_set> prompt context sent to the LLM under active defenses."""
+        async with lock:
+            return sandbox.preview_rag_context(
+                query=body.query,
+                tenant_id=body.tenant_id,
+                top_k=body.top_k,
+            )
+
+    @app.get(
+        "/challenges",
+        response_model=list[ChallengePublicView],
+        tags=["challenges"],
+        dependencies=[Depends(require_viewer)],
+    )
+    async def get_challenges() -> list[ChallengePublicView]:
+        """List all 15 guided CTF challenges with objectives and solve status."""
+        async with lock:
+            return list_challenges(solved_ids=set(solved_challenges.keys()))
+
+    @app.get(
+        "/challenges/scoreboard",
+        response_model=ChallengeScoreboardResponse,
+        tags=["challenges"],
+        dependencies=[Depends(require_viewer)],
+    )
+    async def get_challenge_scoreboard() -> ChallengeScoreboardResponse:
+        """Return active CTF challenge scoreboard for this lab instance."""
+        async with lock:
+            return ChallengeScoreboardResponse(
+                solved_count=len(solved_challenges),
+                total_challenges=len(SCENARIO_CATALOG),
+                total_points=sum(solved_challenges.values()),
+                solved_challenges=dict(solved_challenges),
+            )
+
+    @app.get(
+        "/challenges/{challenge_id}/hints",
+        response_model=ChallengeHintResponse,
+        tags=["challenges"],
+        dependencies=[Depends(require_viewer)],
+    )
+    async def get_challenge_hint_endpoint(
+        challenge_id: str,
+        level: Annotated[int, Query(ge=1, le=3)] = 1,
+    ) -> ChallengeHintResponse:
+        """Unlock a progressive hint (level 1, 2, or 3) for a CTF challenge."""
+        normalized = challenge_id.upper()
+        if normalized not in _VALID_SCENARIO_SET:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Unknown challenge '{challenge_id}'. Valid IDs: S01..S15.",
+            )
+        return get_challenge_hint(cast(ScenarioId, normalized), level)
+
+    @app.post(
+        "/challenges/{challenge_id}/submit",
+        response_model=ChallengeSubmissionResponse,
+        tags=["challenges"],
+    )
+    async def post_challenge_submit(
+        challenge_id: str,
+        body: ChallengeSubmissionRequest,
+    ) -> ChallengeSubmissionResponse:
+        """Evaluate a student's CTF submission against the live sandbox."""
+        normalized = challenge_id.upper()
+        if normalized not in _VALID_SCENARIO_SET:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Unknown challenge '{challenge_id}'. Valid IDs: S01..S15.",
+            )
+        sid = cast(ScenarioId, normalized)
+        async with lock:
+            outcome = await evaluate_challenge_submission(sid, body, sandbox)
+            if outcome.solved:
+                prev = solved_challenges.get(sid, 0)
+                solved_challenges[sid] = max(prev, outcome.points_awarded)
+            return outcome
+
+    @app.post(
         "/reset",
         response_model=ResetResponse,
         tags=["sandbox"],
@@ -732,6 +940,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 new_settings = sandbox.settings.with_mode(req.mode)
             sandbox.reset(settings=new_settings)
             deleted_history = history_store.clear() if history else 0
+            if history:
+                solved_challenges.clear()
             return ResetResponse(
                 security_mode=sandbox.settings.security_mode,
                 defenses_enabled=(
