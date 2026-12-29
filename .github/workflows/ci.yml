@@ -60,7 +60,7 @@ jobs:
             | uv run --python ${{ matrix.python-version }} python -m json.tool > /dev/null
           uv run --python ${{ matrix.python-version }} vuln-agent-api --version
 
-      - name: Verify 10/10 lab gate and generate SARIF/JUnit reports
+      - name: Verify 15/15 lab gate and generate SARIF/JUnit reports
         run: |
           mkdir -p reports
           uv run --python ${{ matrix.python-version }} vuln-agent compare --all --verify-lab
