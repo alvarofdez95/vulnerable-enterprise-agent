@@ -23,6 +23,7 @@ from vulnerable_enterprise_agent.catalog import (
 from vulnerable_enterprise_agent.config import DefenseFlags, LLMProvider, Settings, get_settings
 from vulnerable_enterprise_agent.exploits import (
     compare_scenarios,
+    evaluate_defense_matrix,
     implemented_scenario_ids,
     run_exploit,
     run_exploit_series,
@@ -307,6 +308,27 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         dest="output_json",
         help="Emit history list or diff report as JSON.",
+    )
+
+    matrix_parser = subparsers.add_parser(
+        "matrix",
+        help="Evaluate DefenseFlags isolation, dependencies, and cross-control interference.",
+    )
+    matrix_parser.add_argument(
+        "--flags",
+        default="all",
+        help="Comma-separated DefenseFlags names or 'all' (default: all).",
+    )
+    matrix_parser.add_argument(
+        "--verify",
+        action="store_true",
+        help="Exit non-zero if any control misses its scenario, interferes, or spills over.",
+    )
+    matrix_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="output_json",
+        help="Emit DefenseMatrixReport as JSON.",
     )
 
     return parser
@@ -668,6 +690,26 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
         finally:
             store.close()
+
+    if args.command == "matrix":
+        raw_flags = str(args.flags).strip()
+        selected_flags: list[str] | None = (
+            None
+            if raw_flags.lower() == "all"
+            else [item.strip() for item in raw_flags.split(",") if item.strip()]
+        )
+        try:
+            matrix_report = asyncio.run(evaluate_defense_matrix(selected_flags))
+        except ValueError as exc:
+            print(f"Matrix error: {exc}")
+            return 1
+        if args.output_json:
+            print(matrix_report.model_dump_json(indent=2))
+        else:
+            print(matrix_report.to_markdown())
+        if args.verify and not matrix_report.all_clean:
+            return 1
+        return 0
 
     parser.print_help()
     return 0
