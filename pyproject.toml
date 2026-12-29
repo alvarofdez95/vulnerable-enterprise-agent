@@ -63,3 +63,10 @@ addopts = "-ra --strict-markers"
 markers = [
     "mutation: defense mutation tests verifying hardened blocks obfuscated/mutated payloads",
 ]
+
+[tool.coverage.run]
+source = ["vulnerable_enterprise_agent"]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true
