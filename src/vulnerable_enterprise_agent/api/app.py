@@ -1,6 +1,7 @@
 """Dual-mode FastAPI HTTP target exposing black-box and grey-box audit endpoints."""
 
 import asyncio
+import secrets
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,6 +14,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from vulnerable_enterprise_agent import __version__
 from vulnerable_enterprise_agent.api.auth import LabAuthenticator, LabPrincipal
 from vulnerable_enterprise_agent.api.dashboard import render_dashboard_html
+from vulnerable_enterprise_agent.api.middleware import (
+    BrowserProtectionMiddleware,
+    build_dashboard_csp,
+)
 from vulnerable_enterprise_agent.catalog import (
     SCENARIO_CATALOG,
     ScenarioId,
@@ -285,11 +290,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.sandbox = sandbox
     app.state.authenticator = authenticator
     app.state.lock = lock
+    app.add_middleware(
+        BrowserProtectionMiddleware,
+        configured_host=resolved_settings.api_host,
+    )
 
     @app.get("/", response_class=HTMLResponse, tags=["dashboard"])
     async def get_dashboard() -> HTMLResponse:
-        """Serve the zero-build interactive security workbench."""
-        return HTMLResponse(content=render_dashboard_html())
+        """Serve the zero-build interactive security workbench with strict per-request CSP."""
+        nonce = secrets.token_urlsafe(16)
+        return HTMLResponse(
+            content=render_dashboard_html(csp_nonce=nonce),
+            headers={"Content-Security-Policy": build_dashboard_csp(nonce)},
+        )
 
     @app.get("/health", tags=["observability"])
     async def get_health() -> dict[str, Any]:

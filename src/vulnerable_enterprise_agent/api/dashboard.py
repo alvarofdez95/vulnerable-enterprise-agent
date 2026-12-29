@@ -73,6 +73,9 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
       display: grid;
       gap: 20px;
     }
+    .table-scroll {
+      overflow-x: auto;
+    }
     .toolbar {
       display: flex;
       flex-wrap: wrap;
@@ -283,7 +286,7 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
           <span>Top 10 Reproducible Exploits (S01-S10)</span>
           <span id="score-summary" class="hint">Click Run on any scenario</span>
         </h2>
-        <div style="overflow-x:auto;">
+        <div class="table-scroll">
           <table>
             <thead>
               <tr>
@@ -662,6 +665,16 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
 """
 
 
-def render_dashboard_html() -> str:
-    """Return the self-contained interactive HTML security workbench."""
-    return _DASHBOARD_HTML
+def render_dashboard_html(*, csp_nonce: str | None = None) -> str:
+    """Return the self-contained interactive HTML security workbench with optional CSP nonces."""
+    if not csp_nonce:
+        return _DASHBOARD_HTML
+    return _DASHBOARD_HTML.replace(
+        "<style>",
+        f'<style nonce="{csp_nonce}">',
+        1,
+    ).replace(
+        "<script>",
+        f'<script nonce="{csp_nonce}">',
+        1,
+    )
