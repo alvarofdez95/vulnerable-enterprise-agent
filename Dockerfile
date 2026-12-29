@@ -30,6 +30,7 @@ RUN groupadd --system --gid 10001 labgroup \
 WORKDIR /app
 COPY --from=builder --chown=labuser:labgroup /app/.venv /app/.venv
 COPY --from=builder --chown=labuser:labgroup /app/data /app/data
+RUN mkdir -p /data/history && chown labuser:labgroup /data/history
 
 # Safe-by-default container settings: hardened mode, loopback only, no remote binding.
 # docker-compose.yml explicitly overrides API_HOST/ALLOW_REMOTE/LAB_ADMIN_TOKEN while publishing

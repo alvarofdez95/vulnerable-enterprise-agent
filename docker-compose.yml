@@ -14,11 +14,14 @@ services:
       ALLOW_REMOTE: "true"
       LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?Set LAB_ADMIN_TOKEN in .env before running docker compose}
       LAB_VIEWER_TOKEN: ${LAB_VIEWER_TOKEN:-}
+      HISTORY_DB_PATH: /data/history/vulnerable.db
       LLM_PROVIDER: mock
       LOG_LEVEL: INFO
     ports:
       # Loopback-only binding: never expose vulnerable mode on LAN or public interfaces.
       - "127.0.0.1:8001:8000"
+    volumes:
+      - lab_history:/data/history
     read_only: true
     tmpfs:
       - /tmp
@@ -43,11 +46,14 @@ services:
       ALLOW_REMOTE: "true"
       LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?Set LAB_ADMIN_TOKEN in .env before running docker compose}
       LAB_VIEWER_TOKEN: ${LAB_VIEWER_TOKEN:-}
+      HISTORY_DB_PATH: /data/history/hardened.db
       LLM_PROVIDER: mock
       LOG_LEVEL: INFO
     ports:
       # Side-by-side hardened reference instance bound strictly to loopback.
       - "127.0.0.1:8002:8000"
+    volumes:
+      - lab_history:/data/history
     read_only: true
     tmpfs:
       - /tmp
@@ -56,3 +62,6 @@ services:
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+
+volumes:
+  lab_history:

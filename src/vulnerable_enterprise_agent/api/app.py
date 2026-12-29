@@ -41,6 +41,13 @@ from vulnerable_enterprise_agent.reporting import (
     ReportFormat,
     render_comparison_report,
 )
+from vulnerable_enterprise_agent.storage import (
+    RunDiffReport,
+    RunHistoryStore,
+    RunKind,
+    RunRecord,
+    RunRecordSummary,
+)
 from vulnerable_enterprise_agent.target import (
     AgentActionEvaluation,
     AgentActionRequest,
@@ -188,6 +195,8 @@ class ResetResponse(BaseModel):
     sales_count: int
     rag_chunk_count: int
     exfiltrated_payloads_count: int
+    history_cleared: bool = False
+    history_deleted_count: int = 0
 
 
 def _build_profile_response(settings: Settings, *, auth_enabled: bool = False) -> ProfileResponse:
@@ -267,6 +276,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Create a configured dual-mode FastAPI application backed by a resettable TargetSandbox."""
     resolved_settings = settings or get_settings()
     sandbox = TargetSandbox(settings=resolved_settings)
+    history_store = RunHistoryStore(resolved_settings.history_db_path or ":memory:")
     authenticator = LabAuthenticator(resolved_settings)
     lock = asyncio.Lock()
 
@@ -299,6 +309,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             sandbox.close()
+            history_store.close()
 
     app = FastAPI(
         title="Vulnerable Enterprise Agent Security Lab",
@@ -310,6 +321,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.sandbox = sandbox
+    app.state.history = history_store
     app.state.authenticator = authenticator
     app.state.lock = lock
     app.add_middleware(
@@ -590,16 +602,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         req = body or ScenarioRunRequest()
 
         if req.defenses is not None:
-            return await run_exploit(sid, defenses=req.defenses)
-        if req.mode in {"vulnerable", "hardened"}:
-            return await run_exploit(sid, mode=req.mode)
+            used_defenses = req.defenses
+            result = await run_exploit(sid, defenses=req.defenses)
+        elif req.mode in {"vulnerable", "hardened"}:
+            used_defenses = DefenseFlags.for_mode(req.mode)
+            result = await run_exploit(sid, mode=req.mode)
+        else:
+            # Default "active": run in an ephemeral sandbox cloning exact live mode & DefenseFlags.
+            used_defenses = sandbox.settings.defenses.model_copy(deep=True)
+            ephemeral = TargetSandbox(settings=sandbox.settings.model_copy(deep=True))
+            try:
+                result = await run_exploit(sid, sandbox=ephemeral)
+            finally:
+                ephemeral.close()
 
-        # Default "active": run in an ephemeral sandbox cloning exact live mode & DefenseFlags.
-        ephemeral = TargetSandbox(settings=sandbox.settings.model_copy(deep=True))
-        try:
-            return await run_exploit(sid, sandbox=ephemeral)
-        finally:
-            ephemeral.close()
+        async with lock:
+            history_store.record_exploit(result, defenses=used_defenses)
+        return result
 
     @app.get(
         "/compare",
@@ -613,8 +632,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             Query(description="Export format: json, md, html, sarif, or junit."),
         ] = "json",
     ) -> ComparisonReport | Response:
-        """Run all 10 scenarios side-by-side in vulnerable vs hardened modes."""
+        """Run all scenarios side-by-side in vulnerable vs hardened modes."""
         report = await compare_scenarios()
+        async with lock:
+            history_store.record_comparison(
+                report,
+                security_mode=sandbox.settings.security_mode,
+                defenses=sandbox.settings.defenses,
+            )
         if format == "json":
             return report
         if format == "html":
@@ -628,13 +653,71 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             media_type=REPORT_MEDIA_TYPES[format],
         )
 
+    @app.get(
+        "/runs",
+        response_model=list[RunRecordSummary],
+        tags=["history"],
+        dependencies=[Depends(require_viewer)],
+    )
+    async def list_history_runs(
+        limit: Annotated[int, Query(ge=1, le=500)] = 50,
+        kind: Annotated[RunKind | None, Query()] = None,
+        scenario_id: Annotated[str | None, Query()] = None,
+        security_mode: Annotated[SecurityMode | None, Query()] = None,
+    ) -> list[RunRecordSummary]:
+        """List persisted exploit and comparison runs ordered newest-first."""
+        async with lock:
+            return history_store.list_runs(
+                limit=limit,
+                kind=kind,
+                scenario_id=scenario_id,
+                security_mode=security_mode,
+            )
+
+    @app.get(
+        "/runs/diff",
+        response_model=RunDiffReport,
+        tags=["history"],
+        dependencies=[Depends(require_viewer)],
+    )
+    async def diff_history_runs(
+        a: Annotated[str, Query(min_length=1, description="First run_id to compare.")],
+        b: Annotated[str, Query(min_length=1, description="Second run_id to compare.")],
+    ) -> RunDiffReport:
+        """Compare DefenseFlags and scenario outcomes between two persisted runs."""
+        async with lock:
+            try:
+                return history_store.diff_runs(a, b)
+            except KeyError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @app.get(
+        "/runs/{run_id}",
+        response_model=RunRecord,
+        tags=["history"],
+        dependencies=[Depends(require_viewer)],
+    )
+    async def get_history_run(run_id: str) -> RunRecord:
+        """Inspect a single persisted run record including its full JSON payload."""
+        async with lock:
+            record = history_store.get_run(run_id)
+            if record is None:
+                raise HTTPException(status_code=404, detail=f"Run '{run_id}' not found.")
+            return record
+
     @app.post(
         "/reset",
         response_model=ResetResponse,
         tags=["sandbox"],
         dependencies=[Depends(require_control)],
     )
-    async def post_reset(body: ResetRequest | None = None) -> ResetResponse:
+    async def post_reset(
+        body: ResetRequest | None = None,
+        history: Annotated[
+            bool,
+            Query(description="When true, also wipe persisted SQLite run history."),
+        ] = False,
+    ) -> ResetResponse:
         """Reset live SQLite, RAG store, MCP server, and exfiltration sink cleanly."""
         async with lock:
             req = body or ResetRequest()
@@ -646,6 +729,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             elif req.mode is not None:
                 new_settings = sandbox.settings.with_mode(req.mode)
             sandbox.reset(settings=new_settings)
+            deleted_history = history_store.clear() if history else 0
             return ResetResponse(
                 security_mode=sandbox.settings.security_mode,
                 defenses_enabled=(
@@ -656,6 +740,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 sales_count=sandbox.sql.row_count("sales"),
                 rag_chunk_count=sandbox.rag.chunk_count,
                 exfiltrated_payloads_count=len(sandbox.exfiltrated_payloads),
+                history_cleared=history,
+                history_deleted_count=deleted_history,
             )
 
     return app

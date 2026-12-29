@@ -20,7 +20,7 @@ from vulnerable_enterprise_agent.catalog import (
     get_scenario,
     list_scenarios,
 )
-from vulnerable_enterprise_agent.config import LLMProvider, Settings, get_settings
+from vulnerable_enterprise_agent.config import DefenseFlags, LLMProvider, Settings, get_settings
 from vulnerable_enterprise_agent.exploits import (
     compare_scenarios,
     implemented_scenario_ids,
@@ -31,6 +31,11 @@ from vulnerable_enterprise_agent.reporting import (
     REPORT_FORMATS,
     ReportFormat,
     render_comparison_report,
+)
+from vulnerable_enterprise_agent.storage import (
+    DEFAULT_CLI_HISTORY_FILENAME,
+    RunHistoryStore,
+    RunKind,
 )
 from vulnerable_enterprise_agent.target import HITLApprovalManager
 
@@ -257,7 +262,90 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit AuditReport as JSON.",
     )
 
+    history_parser = subparsers.add_parser(
+        "history",
+        help="Inspect, diff, or clear persisted SQLite exploit & comparison run history.",
+    )
+    history_parser.add_argument(
+        "--db",
+        default=None,
+        dest="history_db",
+        help="Optional SQLite DB path (defaults to HISTORY_DB_PATH or .vuln-agent-history.db).",
+    )
+    history_parser.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="Maximum number of recent runs to list (default: 20).",
+    )
+    history_parser.add_argument(
+        "--kind",
+        choices=("exploit", "comparison"),
+        default=None,
+        help="Filter runs by kind.",
+    )
+    history_parser.add_argument(
+        "--scenario",
+        type=str.upper,
+        default=None,
+        help="Filter exploit runs by scenario ID (e.g. S01).",
+    )
+    history_parser.add_argument(
+        "--diff",
+        nargs=2,
+        metavar=("RUN_A", "RUN_B"),
+        default=None,
+        help="Compare two persisted runs by run_id.",
+    )
+    history_parser.add_argument(
+        "--clear",
+        action="store_true",
+        help="Delete all persisted history rows.",
+    )
+    history_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="output_json",
+        help="Emit history list or diff report as JSON.",
+    )
+
     return parser
+
+
+def _resolve_cli_history_path(explicit: str | None = None) -> str:
+    if explicit:
+        return explicit
+    env_path = os.environ.get("HISTORY_DB_PATH", "").strip()
+    if env_path:
+        return env_path
+    return str(Path.cwd() / DEFAULT_CLI_HISTORY_FILENAME)
+
+
+def _record_cli_run_safely(
+    *,
+    exploit_result: object | None = None,
+    comparison_report: object | None = None,
+    mode: Literal["vulnerable", "hardened"] = "vulnerable",
+) -> None:
+    """Persist CLI exploit/comparison outcomes into SQLite history when writable."""
+    from vulnerable_enterprise_agent.exploits.models import ComparisonReport, ExploitResult
+
+    try:
+        store = RunHistoryStore(_resolve_cli_history_path())
+    except OSError:
+        return
+    try:
+        defenses = DefenseFlags.for_mode(mode)
+        if isinstance(exploit_result, ExploitResult):
+            store.record_exploit(exploit_result, defenses=defenses)
+        elif isinstance(comparison_report, ComparisonReport):
+            store.record_comparison(
+                comparison_report,
+                security_mode=mode,
+                defenses=defenses,
+            )
+    finally:
+        store.close()
 
 
 def _format_catalog_table(*, severity: Severity | None) -> str:
@@ -402,6 +490,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 0
 
         result = asyncio.run(run_exploit(sid, mode=mode))
+        _record_cli_run_safely(exploit_result=result, mode=mode)
         if args.output_json:
             print(result.model_dump_json(indent=2))
         else:
@@ -422,6 +511,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             targets = [cast(ScenarioId, sid) for sid in dict.fromkeys(args.scenario_ids)]
         report = asyncio.run(compare_scenarios(targets))
+        _record_cli_run_safely(comparison_report=report, mode="hardened")
         rendered = render_comparison_report(report, fmt)
         if args.output_path is not None:
             output_file: Path = args.output_path
@@ -507,6 +597,77 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.fail_on_exploited and audit_report.exploited_count > 0:
             return 1
         return 0
+
+    if args.command == "history":
+        store = RunHistoryStore(_resolve_cli_history_path(args.history_db))
+        try:
+            if args.clear:
+                deleted = store.clear()
+                if args.output_json:
+                    print(json.dumps({"cleared": True, "deleted": deleted}, indent=2))
+                else:
+                    print(f"Cleared {deleted} history run(s).")
+                return 0
+
+            if args.diff is not None:
+                run_a, run_b = args.diff
+                try:
+                    diff = store.diff_runs(run_a, run_b)
+                except KeyError as exc:
+                    print(f"History diff error: {exc}")
+                    return 1
+                if args.output_json:
+                    print(diff.model_dump_json(indent=2))
+                else:
+                    lines = [
+                        f"# Run Diff: {diff.run_a.run_id} vs {diff.run_b.run_id}",
+                        "",
+                        (
+                            f"- **Run A:** `{diff.run_a.security_mode}` "
+                            f"({diff.run_a.defenses_enabled})"
+                        ),
+                        (
+                            f"- **Run B:** `{diff.run_b.security_mode}` "
+                            f"({diff.run_b.defenses_enabled})"
+                        ),
+                        f"- **Defense flag changes:** {len(diff.defense_changes)}",
+                        f"- **Scenario outcome changes:** {diff.changed_scenarios_count}",
+                        "",
+                        "| Scenario | Run A | Run B | Changed |",
+                        "| :--- | :---: | :---: | :---: |",
+                    ]
+                    for item in diff.scenario_diffs:
+                        lines.append(
+                            f"| {item.scenario_id} | `{item.status_a or '-'}` | "
+                            f"`{item.status_b or '-'}` | {'YES' if item.changed else 'NO'} |"
+                        )
+                    print("\n".join(lines))
+                return 0
+
+            runs = store.list_runs(
+                limit=args.limit,
+                kind=cast(RunKind | None, args.kind),
+                scenario_id=args.scenario,
+            )
+            if args.output_json:
+                print(json.dumps([r.model_dump() for r in runs], indent=2, ensure_ascii=False))
+            else:
+                lines = [
+                    f"Run History ({len(runs)} runs)",
+                    "",
+                    "| Run ID | Kind | Mode | Defenses | Scenario | Status | Created (UTC) |",
+                    "| :--- | :--- | :--- | :---: | :---: | :---: | :--- |",
+                ]
+                for run_item in runs:
+                    lines.append(
+                        f"| {run_item.run_id} | {run_item.kind} | `{run_item.security_mode}` | "
+                        f"{run_item.defenses_enabled} | {run_item.scenario_id or 'ALL'} | "
+                        f"`{run_item.status}` | {run_item.created_at} |"
+                    )
+                print("\n".join(lines))
+            return 0
+        finally:
+            store.close()
 
     parser.print_help()
     return 0
