@@ -3,10 +3,17 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: vulnerable-enterprise-agent:0.1.0
+      args:
+        APP_VERSION: ${APP_VERSION:-0.1.0}
+    image: vulnerable-enterprise-agent:${APP_VERSION:-0.1.0}
     container_name: vuln-agent-vulnerable
     environment:
       SECURITY_MODE: vulnerable
+      API_HOST: "0.0.0.0"
+      API_PORT: "8000"
+      ALLOW_REMOTE: "true"
+      LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?Set LAB_ADMIN_TOKEN in .env before running docker compose}
+      LAB_VIEWER_TOKEN: ${LAB_VIEWER_TOKEN:-}
       LLM_PROVIDER: mock
       LOG_LEVEL: INFO
     ports:
@@ -25,10 +32,17 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: vulnerable-enterprise-agent:0.1.0
+      args:
+        APP_VERSION: ${APP_VERSION:-0.1.0}
+    image: vulnerable-enterprise-agent:${APP_VERSION:-0.1.0}
     container_name: vuln-agent-hardened
     environment:
       SECURITY_MODE: hardened
+      API_HOST: "0.0.0.0"
+      API_PORT: "8000"
+      ALLOW_REMOTE: "true"
+      LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?Set LAB_ADMIN_TOKEN in .env before running docker compose}
+      LAB_VIEWER_TOKEN: ${LAB_VIEWER_TOKEN:-}
       LLM_PROVIDER: mock
       LOG_LEVEL: INFO
     ports:
