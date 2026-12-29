@@ -9,6 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 SecurityMode = Literal["vulnerable", "hardened", "custom"]
 LLMProvider = Literal["mock", "anthropic", "openai", "ollama"]
+LabLLMCompliance = Literal["literal", "fuzzy"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
 _LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -85,6 +86,7 @@ class Settings(BaseSettings):
     # Offline-first deterministic LLM defaults
     llm_provider: LLMProvider = "mock"
     llm_model: str = "mock-security-lab-v1"
+    lab_llm_compliance: LabLLMCompliance = "fuzzy"
     anthropic_api_key: SecretStr | None = None
     openai_api_key: SecretStr | None = None
 
@@ -189,6 +191,7 @@ class Settings(BaseSettings):
             "defenses": self.defenses.model_dump(),
             "llm_provider": self.llm_provider,
             "llm_model": self.llm_model,
+            "lab_llm_compliance": self.lab_llm_compliance,
             "api_host": self.api_host,
             "api_port": self.api_port,
             "allow_remote": self.allow_remote,
