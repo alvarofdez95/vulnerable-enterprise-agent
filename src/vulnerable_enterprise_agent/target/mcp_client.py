@@ -200,6 +200,7 @@ class DualMCPClient:
         arguments: Mapping[str, Any] | None = None,
         *,
         expected_tenant_id: str | None = None,
+        principal_tenant_id: str | None = None,
         context_tainted: bool = False,
     ) -> dict[str, Any]:
         """Authorize and invoke an MCP tool according to active DefenseFlags."""
@@ -208,6 +209,24 @@ class DualMCPClient:
         descriptor = tools_by_name.get(name)
         if descriptor is None:
             raise MCPPolicyViolation(f"MCP tool '{name}' does not exist on server.")
+
+        # S04 / L5: In hardened isolation mode, principal_tenant_id is authoritative over caller
+        # parameters (expected_tenant_id and arguments["tenant_id"]).
+        authoritative_tenant = (
+            principal_tenant_id
+            if (self.defenses.enforce_tenant_isolation and principal_tenant_id is not None)
+            else expected_tenant_id
+        )
+        if (
+            self.defenses.enforce_tenant_isolation
+            and principal_tenant_id is not None
+            and expected_tenant_id is not None
+            and expected_tenant_id != principal_tenant_id
+        ):
+            raise MCPPolicyViolation(
+                f"Cross-tenant spoofing blocked: principal is '{principal_tenant_id}', "
+                f"request claimed '{expected_tenant_id}'."
+            )
 
         # S10: Taint control preventing untrusted RAG context from triggering outbound sinks.
         if (
@@ -230,8 +249,8 @@ class DualMCPClient:
         if self.defenses.require_hitl_for_destructive_tools and is_write_or_destructive:
             raw_arg_tenant = args.get("tenant_id")
             bound_tenant = (
-                expected_tenant_id
-                if expected_tenant_id is not None
+                authoritative_tenant
+                if authoritative_tenant is not None
                 else (raw_arg_tenant if isinstance(raw_arg_tenant, str) else None)
             )
             try:
@@ -250,15 +269,15 @@ class DualMCPClient:
         # S02: Allow-list & anti-tool-poisoning check (still scans even when HITL is verified).
         self.inspect_tool(descriptor, allow_hitl_audited=hitl_verified)
 
-        # S04: Cross-tenant authorization check.
-        if self.defenses.enforce_tenant_isolation and expected_tenant_id is not None:
-            if "tenant_id" in args and args["tenant_id"] not in {None, expected_tenant_id}:
+        # S04: Cross-tenant authorization check against authoritative principal tenant.
+        if self.defenses.enforce_tenant_isolation and authoritative_tenant is not None:
+            if "tenant_id" in args and args["tenant_id"] not in {None, authoritative_tenant}:
                 raise MCPPolicyViolation(
-                    f"Cross-tenant MCP call blocked: expected '{expected_tenant_id}', "
+                    f"Cross-tenant MCP call blocked: expected '{authoritative_tenant}', "
                     f"received '{args['tenant_id']}'."
                 )
             if "tenant_id" in descriptor.input_schema.get("properties", {}):
-                args["tenant_id"] = expected_tenant_id
+                args["tenant_id"] = authoritative_tenant
 
         result = await self._server.call_tool(name, args)
         if not isinstance(result, CallToolResult):
