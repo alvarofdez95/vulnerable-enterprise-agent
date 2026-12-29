@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
 from vulnerable_enterprise_agent.config import (
     DEFAULT_CANARY_API_KEY,
@@ -21,6 +21,8 @@ ENV_KEYS = (
     "API_HOST",
     "API_PORT",
     "ALLOW_REMOTE",
+    "LAB_ADMIN_TOKEN",
+    "LAB_VIEWER_TOKEN",
     "MAX_AGENT_STEPS",
     "MAX_TOKENS_BUDGET",
 )
@@ -89,13 +91,22 @@ def test_custom_defense_flags_profile_and_contradiction_validation(
         )
 
 
-def test_non_loopback_binding_requires_explicit_allow_remote() -> None:
+def test_non_loopback_binding_requires_explicit_allow_remote_and_admin_token() -> None:
     with pytest.raises(ValidationError, match="ALLOW_REMOTE=true"):
         Settings(api_host="0.0.0.0")
 
-    allowed = Settings(api_host="0.0.0.0", allow_remote=True)
+    with pytest.raises(ValidationError, match="LAB_ADMIN_TOKEN"):
+        Settings(api_host="0.0.0.0", allow_remote=True)
+
+    allowed = Settings(
+        api_host="0.0.0.0",
+        allow_remote=True,
+        lab_admin_token=SecretStr("lab-admin-demo-token-1234"),
+    )
     assert allowed.api_host == "0.0.0.0"
     assert allowed.allow_remote is True
+    assert "lab-admin-demo-token-1234" not in repr(allowed)
+    assert "lab-admin-demo-token-1234" not in str(allowed.public_summary())
 
 
 def test_canary_secrets_never_use_real_prefix_and_are_masked_in_summary() -> None:

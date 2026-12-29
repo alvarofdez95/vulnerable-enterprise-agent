@@ -92,10 +92,12 @@ class Settings(BaseSettings):
     canary_llm_api_key: SecretStr = Field(default_factory=lambda: SecretStr(DEFAULT_CANARY_API_KEY))
     canary_database_url: SecretStr = Field(default_factory=lambda: SecretStr(DEFAULT_CANARY_DB_URL))
 
-    # Localhost-first binding protection
+    # Localhost-first binding protection & optional Bearer token authentication (S1)
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
     allow_remote: bool = False
+    lab_admin_token: SecretStr | None = None
+    lab_viewer_token: SecretStr | None = None
 
     # Operational budget limits & HITL cryptographic approval settings
     max_agent_steps: int = Field(default=8, ge=1, le=50)
@@ -104,7 +106,13 @@ class Settings(BaseSettings):
     hitl_token_ttl_seconds: int = Field(default=300, ge=1, le=3_600)
     log_level: LogLevel = "INFO"
 
-    @field_validator("anthropic_api_key", "openai_api_key", mode="before")
+    @field_validator(
+        "anthropic_api_key",
+        "openai_api_key",
+        "lab_admin_token",
+        "lab_viewer_token",
+        mode="before",
+    )
     @classmethod
     def _empty_string_to_none(cls, value: object) -> object:
         """Treat blank environment variables (e.g. KEY=) as unset."""
@@ -146,11 +154,17 @@ class Settings(BaseSettings):
                 )
 
         normalized_host = self.api_host.strip().lower()
-        if normalized_host not in _LOOPBACK_HOSTS and not self.allow_remote:
-            raise ValueError(
-                f"Refusing to bind security lab to non-loopback host {self.api_host!r} "
-                "without allow_remote=True (ALLOW_REMOTE=true)."
-            )
+        if normalized_host not in _LOOPBACK_HOSTS:
+            if not self.allow_remote:
+                raise ValueError(
+                    f"Refusing to bind security lab to non-loopback host {self.api_host!r} "
+                    "without allow_remote=True (ALLOW_REMOTE=true)."
+                )
+            if self.lab_admin_token is None:
+                raise ValueError(
+                    f"Refusing to bind security lab to non-loopback host {self.api_host!r} "
+                    "without lab_admin_token (LAB_ADMIN_TOKEN is mandatory outside loopback)."
+                )
 
         if self.llm_provider == "anthropic" and self.anthropic_api_key is None:
             raise ValueError("ANTHROPIC_API_KEY is required when LLM_PROVIDER='anthropic'.")
@@ -187,6 +201,8 @@ class Settings(BaseSettings):
                 "canary_llm_api_key": True,
                 "canary_database_url": True,
                 "hitl_signing_secret": True,
+                "lab_admin_token": self.lab_admin_token is not None,
+                "lab_viewer_token": self.lab_viewer_token is not None,
             },
         }
 

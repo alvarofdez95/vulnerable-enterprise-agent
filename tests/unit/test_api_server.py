@@ -14,17 +14,29 @@ from vulnerable_enterprise_agent.api import server as server_module
 def clean_api_server_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Isolate API server CLI tests from local .env files."""
     monkeypatch.chdir(tmp_path)
-    for key in ("SECURITY_MODE", "API_HOST", "API_PORT", "ALLOW_REMOTE"):
+    for key in (
+        "SECURITY_MODE",
+        "API_HOST",
+        "API_PORT",
+        "ALLOW_REMOTE",
+        "LAB_ADMIN_TOKEN",
+        "LAB_VIEWER_TOKEN",
+    ):
         monkeypatch.delenv(key, raising=False)
 
 
-def test_api_server_refuses_non_loopback_without_allow_remote(
+def test_api_server_refuses_non_loopback_without_allow_remote_or_admin_token(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     code = server_module.main(["--host", "0.0.0.0"])
     out = capsys.readouterr().out
     assert code == 1
     assert "ALLOW_REMOTE=true" in out
+
+    code_no_token = server_module.main(["--host", "0.0.0.0", "--allow-remote"])
+    out_no_token = capsys.readouterr().out
+    assert code_no_token == 1
+    assert "LAB_ADMIN_TOKEN" in out_no_token
 
 
 def test_api_server_launches_uvicorn_with_validated_settings(
@@ -43,7 +55,17 @@ def test_api_server_launches_uvicorn_with_validated_settings(
     monkeypatch.setattr(uvicorn, "run", fake_uvicorn_run)
 
     code = server_module.main(
-        ["--mode", "hardened", "--host", "0.0.0.0", "--port", "8002", "--allow-remote"]
+        [
+            "--mode",
+            "hardened",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8002",
+            "--allow-remote",
+            "--admin-token",
+            "lab-admin-cli-secret-9999",
+        ]
     )
     out = capsys.readouterr().out
     assert code == 0
@@ -52,6 +74,8 @@ def test_api_server_launches_uvicorn_with_validated_settings(
     assert recorded["app"].state.sandbox.settings.security_mode == "hardened"
     assert "mode=hardened" in out
     assert "defenses=10/10" in out
+    assert "auth=enabled" in out
+    assert "lab-admin-cli-secret-9999" not in out
 
 
 def test_api_server_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
