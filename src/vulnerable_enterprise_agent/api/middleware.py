@@ -25,7 +25,9 @@ def build_dashboard_csp(nonce: str) -> str:
     return (
         f"default-src 'self'; "
         f"script-src 'self' 'nonce-{nonce}'; "
+        f"script-src-attr 'none'; "
         f"style-src 'self' 'nonce-{nonce}'; "
+        f"style-src-attr 'none'; "
         f"img-src 'self' data:; "
         f"connect-src 'self'; "
         f"object-src 'none'; "
