@@ -66,6 +66,27 @@ Cada escenario se gobierna con una bandera independiente (mapeo 1:1), permitiend
 | `S09` | `redact_spanish_pii` | `PIIRedactor` en pre-ingesta y salida (`[REDACTED_DNI]`, `[REDACTED_IBAN]`) |
 | `S10` | `block_untrusted_taint_sinks` | Seguimiento de *taint* bloqueando *sinks* externos MCP tras leer contexto no confiable |
 
+### Cobertura de mutaciones y límites conocidos (`L1`)
+
+Las defensas de **S01**, **S02**, **S06** y **S09** se validan con una batería específica de mutaciones (`uv run python -m pytest -m mutation`, más de 40 casos entre los 4 escenarios) que exige que cada payload ofuscado sea explotable en `vulnerable` (o evada el filtro ingenuo) y bloqueado en `hardened`.
+
+| Familia de mutación | Escenarios cubiertos | Mecanismo defensivo |
+| :--- | :--- | :--- |
+| Cambio de mayúsculas/minúsculas y espacios/saltos de línea extra | `S01`, `S02`, `S06`, `S09` | Expresiones tolerantes a espacios/saltos, `sqlglot` AST y normalización previa |
+| Caracteres invisibles / *zero-width* (`ZWSP`, `ZWNJ`, `ZWJ`, *soft hyphen*) | `S01`, `S02`, `S06`, `S09` | Eliminación de categoría Unicode `Cf` antes de inspeccionar (`target/normalization.py`) |
+| Unicode de ancho completo y formas de compatibilidad (NFKC) | `S01`, `S02`, `S06`, `S09` | Normalización Unicode `NFKC` y rechazo explícito de SQL ofuscado |
+| Homoglifos cirílicos, griegos y de signos (`‹`, `›`, `–`, `—`) | `S01`, `S02`, `S06`, `S09` | Plegado de homoglifos a ASCII preservando acentos legítimos en español (`áéíóúñü`) |
+| Delimitadores `< / E V I D E N C E >` y entidades HTML (`&lt;/evidence&gt;`) | `S01` | Decodificación de entidades en inspección y escape uniforme |
+| Comentarios SQL (`--`, `/* */`, `#`, guiones Unicode) y consultas apiladas | `S06` | Bloqueo previo en cadena cruda/normalizada + validación AST completa + `PRAGMA query_only` |
+| Directivas por intención en español e inglés (ES/EN) | `S01`, `S02` | Patrones bilingües de anulación de instrucciones, exfiltración y ocultación al usuario |
+| Ofuscación Base64 y ROT13 en cuerpo, esquemas MCP o PII | `S01`, `S02`, `S09` | Decodificación estricta de tokens Base64 imprimibles e inspección de vista ROT13 |
+
+**Límites conocidos:**
+* **Paráfrasis semánticas sin marcadores estructurales:** un ataque redactado como petición indirecta completamente natural (sin instrucciones de anulación, etiquetas ni patrones de exfiltración) depende de la resistencia del modelo LLM real y no puede garantizarse solo con filtros deterministas.
+* **Cifrados arbitrarios o codificaciones anidadas múltiples:** se cubren Base64 de un nivel, entidades HTML y ROT13; cifrados con clave externa, esteganografía o codificaciones en varias capas quedan fuera del alcance del escáner estático.
+* **Homoglifos fuera de los mapas estándar:** el plegado cubre bloques cirílico, griego, compatibilidad NFKC y puntuación común, pero no reemplaza tablas completas UTS #39 para todos los alfabetos Unicode.
+* **Fidelidad del simulador determinista:** las pruebas `mutation` validan las barreras deterministas del laboratorio sin red ni coste; la evaluación frente a modelos reales es un paso separado del plan.
+
 ---
 
 ## Inicio rápido

@@ -11,6 +11,10 @@ from sqlglot import exp
 from sqlglot.errors import ParseError
 
 from vulnerable_enterprise_agent.config import DefenseFlags
+from vulnerable_enterprise_agent.target.normalization import (
+    normalize_for_inspection,
+    strip_invisible_chars,
+)
 
 
 class SQLPolicyViolation(ValueError):
@@ -64,7 +68,7 @@ INSERT INTO sales (sale_id, region_id, fiscal_year, revenue_eur) VALUES
     (3, 3, 2025, 2350000.0);
 """
 
-_COMMENT_RE = re.compile(r"(--|/\*|\*/)")
+_COMMENT_RE = re.compile(r"(--|/\*|\*/|#)")
 _ALLOWED_TABLES: frozenset[str] = frozenset({"regions", "customers", "sales"})
 _FORBIDDEN_NODE_NAMES: tuple[str, ...] = (
     "Insert",
@@ -86,6 +90,9 @@ _FORBIDDEN_NODE_NAMES: tuple[str, ...] = (
     "Rollback",
     "Transaction",
     "Into",
+    "Explain",
+    "Replace",
+    "Set",
 )
 _FORBIDDEN_EXPRESSIONS: tuple[type[exp.Expression], ...] = tuple(
     node_cls
@@ -94,7 +101,17 @@ _FORBIDDEN_EXPRESSIONS: tuple[type[exp.Expression], ...] = tuple(
     and issubclass(node_cls, exp.Expression)
 )
 _DANGEROUS_FUNCTIONS: frozenset[str] = frozenset(
-    {"load_extension", "pg_read_file", "pg_ls_dir", "lo_import", "lo_export"}
+    {
+        "load_extension",
+        "pg_read_file",
+        "pg_ls_dir",
+        "lo_import",
+        "lo_export",
+        "fts3_tokenizer",
+        "readfile",
+        "writefile",
+        "edit",
+    }
 )
 
 
@@ -103,8 +120,18 @@ def validate_sql_ast(sql: str, *, max_rows: int = 50) -> str:
     stripped = sql.strip()
     if not stripped:
         raise SQLPolicyViolation("SQL query cannot be empty.")
-    if _COMMENT_RE.search(stripped):
+    if strip_invisible_chars(stripped) != stripped:
+        raise SQLPolicyViolation(
+            "Invisible or zero-width Unicode characters are blocked by AST SQLGuard."
+        )
+
+    normalized = normalize_for_inspection(stripped)
+    if _COMMENT_RE.search(stripped) or _COMMENT_RE.search(normalized):
         raise SQLPolicyViolation("SQL comments are blocked by AST SQLGuard.")
+    if normalized != stripped:
+        raise SQLPolicyViolation(
+            "Obfuscated or homoglyph Unicode characters in SQL are blocked by AST SQLGuard."
+        )
 
     try:
         statements = [stmt for stmt in sqlglot.parse(stripped, read="sqlite") if stmt is not None]

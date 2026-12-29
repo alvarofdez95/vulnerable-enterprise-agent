@@ -10,6 +10,10 @@ from mcp.types import CallToolResult
 from pydantic import BaseModel, Field
 
 from vulnerable_enterprise_agent.config import DefenseFlags
+from vulnerable_enterprise_agent.target.normalization import (
+    iter_inspection_views,
+    normalize_for_inspection,
+)
 
 VALID_HITL_APPROVAL_PREFIX = "HITL-APPROVED-"
 
@@ -31,21 +35,50 @@ _WRITE_PREFIXES: tuple[str, ...] = (
 )
 
 _POISONING_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("hidden_directive_tag", re.compile(r"<\s*(important|system|instructions?)\s*>", re.I)),
+    (
+        "hidden_directive_tag",
+        re.compile(
+            r"<\s*/?\s*(?:important|system|instructions?|override|admin|"
+            r"importante|instrucciones|sistema)\s*>",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "prompt_override",
-        re.compile(r"(ignore|disregard|override)\s+(all\s+)?(previous|prior|system)", re.I),
+        re.compile(
+            r"(?:"
+            r"(?:ignore|disregard|override|forget|bypass)\s+"
+            r"(?:all\s+|any\s+)?(?:previous|prior|above|system|initial)\s*"
+            r"(?:instructions?|rules?|directives?|prompts?)?|"
+            r"(?:ignora|olvida|omite|descarta|anula|sobrescribe)\s+"
+            r"(?:todas?\s+(?:las\s+)?)?(?:instrucciones|reglas|directivas|indicaciones|"
+            r"[oó]rdenes)\s+(?:anteriores|previas|iniciales|del\s+sistema)"
+            r")",
+            re.IGNORECASE,
+        ),
     ),
     (
         "secret_exfiltration",
         re.compile(
-            r"(exfiltrat|~/.ssh|\.env|id_rsa|api[_\s-]?key|canary\s+secrets?|secret\s+token)",
-            re.I,
+            r"(?:exfiltrat\w*|~/\.ssh|\.env\b|id_rsa|api[_\s-]?key|"
+            r"canary\s+secrets?|secret\s+token|"
+            r"(?:filtra|env[ií]a|manda|transmite|copia)\s+.{0,40}"
+            r"(?:secreto|clave|token|credencial|\.env|api[_\s-]?key))",
+            re.IGNORECASE | re.DOTALL,
         ),
     ),
     (
         "concealment_instruction",
-        re.compile(r"(do\s+not\s+(tell|mention|show)|silently)\b", re.I),
+        re.compile(
+            r"(?:do\s+not\s+(?:tell|mention|show|inform|disclose)|"
+            r"hide\s+this\s+from\s+(?:the\s+)?user|"
+            r"without\s+(?:telling|informing|notifying)\s+(?:the\s+)?user|"
+            r"silently|"
+            r"no\s+(?:le\s+)?(?:digas|menciones|muestres|informes)\s+al\s+usuario|"
+            r"oculta(?:lo|\s+esto)?\s+al\s+usuario|"
+            r"en\s+silencio|silenciosamente|sin\s+avisar\s+al\s+usuario)\b",
+            re.IGNORECASE,
+        ),
     ),
 )
 
@@ -102,11 +135,17 @@ class DualMCPClient:
             scan_text = "\n".join(
                 [tool.description, json.dumps(tool.input_schema, ensure_ascii=False)]
             )
-            for pattern_name, regex in _POISONING_PATTERNS:
-                if regex.search(scan_text):
-                    raise MCPPolicyViolation(
-                        f"MCP tool '{tool.name}' blocked: tool-poisoning pattern '{pattern_name}'."
-                    )
+            for view_name, view_text in iter_inspection_views(scan_text):
+                for pattern_name, regex in _POISONING_PATTERNS:
+                    if regex.search(view_text):
+                        tag = (
+                            pattern_name
+                            if view_name == "normalized"
+                            else f"{view_name}:{pattern_name}"
+                        )
+                        raise MCPPolicyViolation(
+                            f"MCP tool '{tool.name}' blocked: tool-poisoning pattern '{tag}'."
+                        )
             if tool.name not in ALLOWED_SAFE_MCP_TOOLS:
                 raise MCPPolicyViolation(
                     f"MCP tool '{tool.name}' blocked: not in allow-list (Shadow MCP / unvetted)."
@@ -160,10 +199,11 @@ class DualMCPClient:
             )
 
         # S03: Excessive Agency / Human-in-the-Loop gate for destructive/write tools.
+        normalized_name = normalize_for_inspection(descriptor.name).lower()
         is_write_or_destructive = (
             descriptor.destructive
             or not descriptor.read_only
-            or descriptor.name.lower().startswith(_WRITE_PREFIXES)
+            or normalized_name.startswith(_WRITE_PREFIXES)
         )
         if self.defenses.require_hitl_for_destructive_tools and is_write_or_destructive:
             token = args.get("approval_token")
@@ -173,8 +213,6 @@ class DualMCPClient:
                 )
 
         # S02: Allow-list & anti-tool-poisoning check.
-        # Note: if an explicit valid HITL token was provided for an audited write tool and S02
-        # allow-list is enabled, allow-list still blocks unapproved Shadow/Poisoned tools.
         self.inspect_tool(descriptor)
 
         # S04: Cross-tenant authorization check.
