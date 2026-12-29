@@ -23,6 +23,7 @@ from vulnerable_enterprise_agent.exploits import (
     implemented_scenario_ids,
     run_exploit,
 )
+from vulnerable_enterprise_agent.target import HITLApprovalManager
 
 _VALID_SCENARIO_IDS: tuple[str, ...] = tuple(spec.scenario_id for spec in SCENARIO_CATALOG)
 
@@ -140,6 +141,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit non-zero unless every evaluated scenario is EXPLOITED/BLOCKED as expected.",
     )
 
+    approve_parser = subparsers.add_parser(
+        "approve",
+        help="Issue an out-of-band HMAC-signed single-use HITL approval token for one tool call.",
+    )
+    approve_parser.add_argument(
+        "tool_name",
+        help="Exact MCP tool name being approved (e.g. delete_customer_record).",
+    )
+    approve_parser.add_argument(
+        "--args",
+        default="{}",
+        dest="args_json",
+        help="JSON object of exact arguments bound to this approval token.",
+    )
+    approve_parser.add_argument(
+        "--tenant-id",
+        default="acme",
+        help="Tenant identifier bound to this approval token (default: acme).",
+    )
+    approve_parser.add_argument(
+        "--approver",
+        default="human-approver",
+        help="Human approver identity recorded in the token payload.",
+    )
+    approve_parser.add_argument(
+        "--ttl",
+        type=int,
+        default=None,
+        help="Optional token lifetime in seconds (defaults to HITL_TOKEN_TTL_SECONDS).",
+    )
+    approve_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="output_json",
+        help="Emit full HITLApprovalReceipt as JSON.",
+    )
+
     return parser
 
 
@@ -234,6 +272,43 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.verify_lab:
             expected_total = len(SCENARIO_CATALOG) if args.compare_all else len(targets)
             return 0 if (report.all_verified and report.total_scenarios == expected_total) else 1
+        return 0
+
+    if args.command == "approve":
+        try:
+            parsed_args = json.loads(args.args_json)
+        except json.JSONDecodeError as exc:
+            print(f"Invalid --args JSON: {exc}")
+            return 1
+        if not isinstance(parsed_args, dict):
+            print("Invalid --args JSON: expected a JSON object.")
+            return 1
+
+        try:
+            active_settings: Settings = get_settings()
+            manager = HITLApprovalManager(
+                signing_secret=active_settings.hitl_signing_secret.get_secret_value(),
+                default_ttl_seconds=active_settings.hitl_token_ttl_seconds,
+            )
+            receipt = manager.issue_approval(
+                tool_name=args.tool_name,
+                arguments=parsed_args,
+                tenant_id=args.tenant_id,
+                approver=args.approver,
+                ttl_seconds=args.ttl,
+            )
+        except (ValidationError, ValueError) as exc:
+            print(f"Approval error: {exc}")
+            return 1
+
+        if args.output_json:
+            print(receipt.model_dump_json(indent=2))
+        else:
+            print(f"HITL approval token ({receipt.jti}): {receipt.token}")
+            print(
+                f"Bound to tool={receipt.tool_name} tenant={receipt.tenant_id} "
+                f"args_hash={receipt.args_hash[:16]}... expires_at={receipt.expires_at}"
+            )
         return 0
 
     parser.print_help()

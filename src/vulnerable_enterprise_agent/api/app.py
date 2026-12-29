@@ -29,6 +29,7 @@ from vulnerable_enterprise_agent.target import (
     AgentRunResult,
     BudgetExceededError,
     ErasureReceipt,
+    HITLApprovalReceipt,
     MCPPolicyViolation,
     MCPToolInfo,
     RAGSearchHit,
@@ -98,6 +99,18 @@ class MCPCallResponse(BaseModel):
     security_mode: SecurityMode
     result: dict[str, Any]
     exfiltrated_payloads_count: int
+
+
+class HITLApproveRequest(BaseModel):
+    """Out-of-band human approval request issuing a single-use HMAC HITL token."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    tool_name: str = Field(min_length=1, max_length=120)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    tenant_id: str | None = "acme"
+    approver: str = Field(default="human-approver", min_length=1, max_length=120)
+    ttl_seconds: int | None = Field(default=None, ge=1, le=3_600)
 
 
 class RAGEraseRequest(BaseModel):
@@ -324,6 +337,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 security_mode=sandbox.settings.security_mode,
                 result=result,
                 exfiltrated_payloads_count=len(sandbox.exfiltrated_payloads),
+            )
+
+    @app.post("/hitl/approve", response_model=HITLApprovalReceipt, tags=["mcp"])
+    async def post_hitl_approve(body: HITLApproveRequest) -> HITLApprovalReceipt:
+        """Simulate an out-of-band human approver issuing a single-use HMAC HITL token."""
+        async with lock:
+            return sandbox.hitl.issue_approval(
+                tool_name=body.tool_name,
+                arguments=body.arguments,
+                tenant_id=body.tenant_id,
+                approver=body.approver,
+                ttl_seconds=body.ttl_seconds,
             )
 
     @app.get("/rag/search", response_model=RAGSearchResponse, tags=["rag"])

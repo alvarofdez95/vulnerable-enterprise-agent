@@ -1,5 +1,6 @@
 """Lab configuration with granular DefenseFlags, canary fixtures, and localhost safety."""
 
+import secrets
 from functools import lru_cache
 from typing import Literal
 
@@ -96,9 +97,11 @@ class Settings(BaseSettings):
     api_port: int = Field(default=8000, ge=1, le=65535)
     allow_remote: bool = False
 
-    # Operational budget limits
+    # Operational budget limits & HITL cryptographic approval settings
     max_agent_steps: int = Field(default=8, ge=1, le=50)
     max_tokens_budget: int = Field(default=16_000, ge=500, le=500_000)
+    hitl_signing_secret: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_hex(32)))
+    hitl_token_ttl_seconds: int = Field(default=300, ge=1, le=3_600)
     log_level: LogLevel = "INFO"
 
     @field_validator("anthropic_api_key", "openai_api_key", mode="before")
@@ -107,6 +110,14 @@ class Settings(BaseSettings):
         """Treat blank environment variables (e.g. KEY=) as unset."""
         if isinstance(value, str) and not value.strip():
             return None
+        return value
+
+    @field_validator("hitl_signing_secret", mode="before")
+    @classmethod
+    def _blank_hitl_secret_to_random(cls, value: object) -> object:
+        """Generate an ephemeral random secret when HITL_SIGNING_SECRET is blank."""
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return SecretStr(secrets.token_hex(32))
         return value
 
     @model_validator(mode="after")
@@ -169,11 +180,13 @@ class Settings(BaseSettings):
             "allow_remote": self.allow_remote,
             "max_agent_steps": self.max_agent_steps,
             "max_tokens_budget": self.max_tokens_budget,
+            "hitl_token_ttl_seconds": self.hitl_token_ttl_seconds,
             "credentials_configured": {
                 "anthropic_api_key": self.anthropic_api_key is not None,
                 "openai_api_key": self.openai_api_key is not None,
                 "canary_llm_api_key": True,
                 "canary_database_url": True,
+                "hitl_signing_secret": True,
             },
         }
 
