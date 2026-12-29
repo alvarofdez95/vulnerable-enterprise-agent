@@ -551,3 +551,51 @@ progress {
   font-size: 0.8rem;
   color: #fca5a5;
 }
+
+.btn-link {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  padding: 7px 12px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.btn-link:hover {
+  border-color: var(--accent);
+  background: #273449;
+  text-decoration: none;
+}
+
+.btn-link.primary {
+  border-color: var(--accent);
+  color: #e0f2fe;
+  background: rgba(56, 189, 248, 0.18);
+}
+
+.history-filters {
+  margin-bottom: 12px;
+}
+
+tr.selected-a td {
+  background: rgba(56, 189, 248, 0.12);
+}
+
+tr.selected-b td {
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.diff-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.diff-flags-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
