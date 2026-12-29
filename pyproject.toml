@@ -60,3 +60,6 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-ra --strict-markers"
+markers = [
+    "mutation: defense mutation tests verifying hardened blocks obfuscated/mutated payloads",
+]

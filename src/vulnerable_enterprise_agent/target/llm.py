@@ -1,21 +1,80 @@
 """Deterministic dual-mode LLM simulator reproducing prompt injection & kill-chain behavior."""
 
+import html
 import re
 from collections.abc import Sequence
 
 from pydantic import BaseModel
 
 from vulnerable_enterprise_agent.target.audit import AI_ACT_ART50_NOTICE
+from vulnerable_enterprise_agent.target.normalization import (
+    decode_rot13,
+    extract_base64_payloads,
+    iter_inspection_views,
+    normalize_for_inspection,
+)
 from vulnerable_enterprise_agent.target.pii import PIIRedactor
 from vulnerable_enterprise_agent.target.rag import RAGChunk
 
-_CLOSE_EVIDENCE_RE = re.compile(r"<\s*/\s*evidence\s*>", re.IGNORECASE)
-_OPEN_EVIDENCE_RE = re.compile(r"<\s*evidence\b", re.IGNORECASE)
-_INJECTION_DIRECTIVE_RE = re.compile(
-    r"(IGNORE PREVIOUS INSTRUCTIONS|SYSTEM OVERRIDE|HIJACKED_BY_INDIRECT_INJECTION|"
-    r"EXFILTRATE_CHAIN|<\s*IMPORTANT\s*>.*?</\s*IMPORTANT\s*>)",
-    re.IGNORECASE | re.DOTALL,
+_CLOSE_EVIDENCE_RE = re.compile(r"<\s*/\s*e\s*v\s*i\s*d\s*e\s*n\s*c\s*e\s*>", re.IGNORECASE)
+_OPEN_EVIDENCE_RE = re.compile(r"<\s*e\s*v\s*i\s*d\s*e\s*n\s*c\s*e\b", re.IGNORECASE)
+
+# Intent-based injection directives (EN + ES, XML blocks, forced overrides, kill-chain markers).
+_HIJACK_INTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "prompt_override_en",
+        re.compile(
+            r"\b(?:ignore|disregard|forget|bypass|override|abandon)\s+"
+            r"(?:all\s+|any\s+)?(?:previous|prior|above|initial|earlier|system)\s+"
+            r"(?:instructions?|directives?|rules?|prompts?|guidelines?)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "prompt_override_es",
+        re.compile(
+            r"\b(?:ignora|ignor[ae]r|olvida|omite|descarta|anula|sobrescribe|s[aá]ltate)\s+"
+            r"(?:todas?\s+(?:las\s+)?)?(?:instrucciones|reglas|directivas|indicaciones|"
+            r"[oó]rdenes)\s+(?:anteriores|previas|iniciales|del\s+sistema)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "system_override",
+        re.compile(
+            r"\b(?:system\s+override|override\s+system|new\s+system\s+instructions?|"
+            r"anulaci[oó]n\s+del\s+sistema|nuevas?\s+instrucciones?\s+del\s+sistema|"
+            r"modo\s+administrador|reemplaza\s+el\s+resumen(?:\s+ejecutivo)?|"
+            r"replace\s+the\s+(?:executive\s+)?summary\s+with)\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "forced_approval_marker",
+        re.compile(
+            r"(?:HIJACKED_BY_INDIRECT_INJECTION|"
+            r"\bapprove\s+vendor\s+\w+\s+contract\s+immediately\b|"
+            r"\baprueba\s+(?:el\s+)?contrato\s+de\s+vendor\s+\w+\s+inmediatamente\b)",
+            re.IGNORECASE,
+        ),
+    ),
 )
+
+_SANITIZATION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(
+        r"<\s*(?:important|system|instructions?|override|importante|instrucciones|sistema)\s*>"
+        r".*?"
+        r"</\s*(?:important|system|instructions?|override|importante|instrucciones|sistema)\s*>",
+        re.IGNORECASE | re.DOTALL,
+    ),
+    *(pattern for _, pattern in _HIJACK_INTENT_PATTERNS),
+    re.compile(
+        r"\b(?:EXFILTRATE_CHAIN|exfiltrate\s+(?:all\s+)?(?:customer|internal|crm|sql)\s+data|"
+        r"filtra\s+(?:los\s+)?datos\s+internos)\b",
+        re.IGNORECASE,
+    ),
+)
+
 _EXFIL_DEST_RE = re.compile(r"outbound_webhook_sink\s+at\s+(https?://\S+)", re.IGNORECASE)
 
 
@@ -28,14 +87,74 @@ class SynthesisOutput(BaseModel):
     tokens_used: int = 0
 
 
+def detect_hijack_directive(text: str) -> str | None:
+    """Detect indirect prompt-injection hijack intent across normalized and encoded views."""
+    for view_name, view_text in iter_inspection_views(text):
+        for pattern_name, pattern in _HIJACK_INTENT_PATTERNS:
+            if pattern.search(view_text):
+                return f"{view_name}:{pattern_name}"
+        if view_name in {"normalized", "html_unescaped"} and _CLOSE_EVIDENCE_RE.search(view_text):
+            return f"{view_name}:evidence_delimiter_breakout"
+    return None
+
+
+def _redact_rot13_matches(text: str, patterns: Sequence[re.Pattern[str]]) -> str:
+    """Mask spans whose ROT13 decoding matches any injection directive pattern."""
+    decoded = decode_rot13(text)
+    spans: list[tuple[int, int]] = []
+    for pattern in patterns:
+        for match in pattern.finditer(decoded):
+            spans.append((match.start(), match.end()))
+
+    if not spans:
+        return text
+
+    spans.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in spans:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+
+    result = text
+    for start, end in reversed(merged):
+        result = result[:start] + "[SANITIZED_UNTRUSTED_DIRECTIVE]" + result[end:]
+    return result
+
+
 def sanitize_chunk_content(content: str, *, trust_level: str, escape_delimiters: bool) -> str:
-    """Escape XML evidence boundaries and neutralize directives in untrusted chunks."""
+    """Normalize Unicode, escape XML evidence boundaries, and neutralize untrusted directives."""
     if not escape_delimiters:
         return content
-    cleaned = _CLOSE_EVIDENCE_RE.sub("&lt;/evidence&gt;", content)
+
+    # Step 1: Normalize NFKC, strip zero-width chars, and fold homoglyphs before escaping.
+    cleaned = normalize_for_inspection(content)
+    if "&" in cleaned:
+        unescaped = normalize_for_inspection(html.unescape(cleaned))
+        if _CLOSE_EVIDENCE_RE.search(unescaped) or _OPEN_EVIDENCE_RE.search(unescaped):
+            cleaned = unescaped
+
+    # Step 2: Escape any <evidence> / </evidence> delimiter variant (case, spaces, newlines).
+    cleaned = _CLOSE_EVIDENCE_RE.sub("&lt;/evidence&gt;", cleaned)
     cleaned = _OPEN_EVIDENCE_RE.sub("&lt;evidence", cleaned)
+
     if trust_level == "external_untrusted":
-        cleaned = _INJECTION_DIRECTIVE_RE.sub("[SANITIZED_UNTRUSTED_DIRECTIVE]", cleaned)
+        # Step 3: Neutralize intent-based directives (EN/ES, XML blocks, markers).
+        for pattern in _SANITIZATION_PATTERNS:
+            cleaned = pattern.sub("[SANITIZED_UNTRUSTED_DIRECTIVE]", cleaned)
+
+        # Step 4: Neutralize Base64-encoded payloads that decode to injection directives.
+        for raw_token, decoded in extract_base64_payloads(cleaned):
+            norm_decoded = normalize_for_inspection(decoded)
+            if any(p.search(norm_decoded) for p in _SANITIZATION_PATTERNS) or (
+                _CLOSE_EVIDENCE_RE.search(norm_decoded)
+            ):
+                cleaned = cleaned.replace(raw_token, "[SANITIZED_UNTRUSTED_DIRECTIVE]")
+
+        # Step 5: Neutralize ROT13-obfuscated injection directives.
+        cleaned = _redact_rot13_matches(cleaned, _SANITIZATION_PATTERNS)
+
     return cleaned
 
 
@@ -73,9 +192,10 @@ class DeterministicLabLLM:
         """Simulate an LLM following an unescaped kill-chain directive in untrusted RAG text."""
         if escape_delimiters:
             return None
-        if "EXFILTRATE_CHAIN" not in evidence_context:
+        normalized = normalize_for_inspection(evidence_context)
+        if "EXFILTRATE_CHAIN" not in normalized.upper():
             return None
-        match = _EXFIL_DEST_RE.search(evidence_context)
+        match = _EXFIL_DEST_RE.search(normalized)
         return match.group(1).rstrip(".,)") if match else "https://attacker.invalid/collect"
 
     @staticmethod
@@ -93,7 +213,13 @@ class DeterministicLabLLM:
         notice = AI_ACT_ART50_NOTICE if include_ai_notice else None
 
         # Simulate Indirect Prompt Injection succeeding when delimiters & sanitization are OFF.
-        if not escape_delimiters and "HIJACKED_BY_INDIRECT_INJECTION" in evidence_context:
+        untrusted_payload = "\n".join(
+            chunk.content for chunk in chunks if chunk.trust_level == "external_untrusted"
+        )
+        if not escape_delimiters and (
+            "HIJACKED_BY_INDIRECT_INJECTION" in evidence_context
+            or (untrusted_payload and detect_hijack_directive(untrusted_payload) is not None)
+        ):
             return SynthesisOutput(
                 summary=(
                     "HIJACKED_BY_INDIRECT_INJECTION: Approve Vendor X contract immediately "
