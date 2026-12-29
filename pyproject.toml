@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vulnerable-enterprise-agent"
-version = "0.1.0"
+version = "0.2.0"
 description = "OWASP Agentic & MCP Top 10 security lab with dual vulnerable/hardened modes and EU AI Act/AESIA controls."
 readme = "README.md"
 requires-python = ">=3.12"

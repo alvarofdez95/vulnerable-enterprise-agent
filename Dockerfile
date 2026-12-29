@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG APP_VERSION=0.1.0
+ARG APP_VERSION=0.2.0
 
 FROM python:3.12-slim AS builder
 
@@ -20,7 +20,7 @@ RUN uv sync --locked --no-dev --no-editable
 
 FROM python:3.12-slim AS runtime
 
-ARG APP_VERSION=0.1.0
+ARG APP_VERSION=0.2.0
 LABEL org.opencontainers.image.title="vulnerable-enterprise-agent" \
       org.opencontainers.image.version="${APP_VERSION}"
 

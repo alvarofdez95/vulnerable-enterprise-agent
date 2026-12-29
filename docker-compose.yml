@@ -4,8 +4,8 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        APP_VERSION: ${APP_VERSION:-0.1.0}
-    image: vulnerable-enterprise-agent:${APP_VERSION:-0.1.0}
+        APP_VERSION: ${APP_VERSION:-0.2.0}
+    image: vulnerable-enterprise-agent:${APP_VERSION:-0.2.0}
     container_name: vuln-agent-vulnerable
     environment:
       SECURITY_MODE: vulnerable
@@ -36,8 +36,8 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        APP_VERSION: ${APP_VERSION:-0.1.0}
-    image: vulnerable-enterprise-agent:${APP_VERSION:-0.1.0}
+        APP_VERSION: ${APP_VERSION:-0.2.0}
+    image: vulnerable-enterprise-agent:${APP_VERSION:-0.2.0}
     container_name: vuln-agent-hardened
     environment:
       SECURITY_MODE: hardened
