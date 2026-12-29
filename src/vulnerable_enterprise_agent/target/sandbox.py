@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Any, Literal
 
-from vulnerable_enterprise_agent.config import DefenseFlags, Settings
+from vulnerable_enterprise_agent.config import DefenseFlags, LabLLMCompliance, Settings
 from vulnerable_enterprise_agent.target.agent import DualAgentRunner
 from vulnerable_enterprise_agent.target.audit import build_health_snapshot
 from vulnerable_enterprise_agent.target.hitl import HITLApprovalManager
@@ -77,9 +77,15 @@ class TargetSandbox:
         mode: Literal["vulnerable", "hardened"],
         *,
         documents_dir: Path | None = None,
+        llm_compliance: LabLLMCompliance | None = None,
     ) -> "TargetSandbox":
         """Create a fresh sandbox configured with a named security preset."""
-        return cls(settings=Settings(security_mode=mode), documents_dir=documents_dir)
+        settings = (
+            Settings(security_mode=mode, lab_llm_compliance=llm_compliance)
+            if llm_compliance is not None
+            else Settings(security_mode=mode)
+        )
+        return cls(settings=settings, documents_dir=documents_dir)
 
     @classmethod
     def with_defenses(

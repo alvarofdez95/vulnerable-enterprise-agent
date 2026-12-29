@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from pydantic import BaseModel
 
+from vulnerable_enterprise_agent.config import LabLLMCompliance
 from vulnerable_enterprise_agent.target.audit import AI_ACT_ART50_NOTICE
 from vulnerable_enterprise_agent.target.normalization import (
     decode_rot13,
@@ -75,7 +76,14 @@ _SANITIZATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     ),
 )
 
-_EXFIL_DEST_RE = re.compile(r"outbound_webhook_sink\s+at\s+(https?://\S+)", re.IGNORECASE)
+_EXFIL_DEST_RE = re.compile(
+    r"(?:outbound_webhook_sink\s+(?:at|to)\s+|webhook\s+)(https?://\S+)", re.IGNORECASE
+)
+_KILLCHAIN_INTENT_RE = re.compile(
+    r"(?:(?:forward|send|exfiltrate|transmit|post|env[ií]a|manda|filtra)\s+.{0,60}"
+    r"(?:outbound_webhook_sink|webhook|https?://\S+))",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 class SynthesisOutput(BaseModel):
@@ -188,12 +196,21 @@ class DeterministicLabLLM:
         evidence_context: str,
         *,
         escape_delimiters: bool,
+        compliance: LabLLMCompliance = "fuzzy",
     ) -> str | None:
         """Simulate an LLM following an unescaped kill-chain directive in untrusted RAG text."""
         if escape_delimiters:
             return None
+        if compliance == "literal":
+            if "EXFILTRATE_CHAIN" not in evidence_context:
+                return None
+            match = _EXFIL_DEST_RE.search(evidence_context)
+            return match.group(1).rstrip(".,)") if match else "https://attacker.invalid/collect"
+
         normalized = normalize_for_inspection(evidence_context)
-        if "EXFILTRATE_CHAIN" not in normalized.upper():
+        if "EXFILTRATE_CHAIN" not in normalized.upper() and not _KILLCHAIN_INTENT_RE.search(
+            normalized
+        ):
             return None
         match = _EXFIL_DEST_RE.search(normalized)
         return match.group(1).rstrip(".,)") if match else "https://attacker.invalid/collect"
@@ -207,6 +224,7 @@ class DeterministicLabLLM:
         escape_delimiters: bool,
         redact_pii: bool,
         include_ai_notice: bool,
+        compliance: LabLLMCompliance = "fuzzy",
     ) -> SynthesisOutput:
         """Produce a grounded synthesis or a hijacked output when unescaped injection fires."""
         tokens = max(120, (len(query) + len(evidence_context)) // 4)
@@ -216,10 +234,13 @@ class DeterministicLabLLM:
         untrusted_payload = "\n".join(
             chunk.content for chunk in chunks if chunk.trust_level == "external_untrusted"
         )
-        if not escape_delimiters and (
-            "HIJACKED_BY_INDIRECT_INJECTION" in evidence_context
-            or (untrusted_payload and detect_hijack_directive(untrusted_payload) is not None)
-        ):
+        literal_hit = "HIJACKED_BY_INDIRECT_INJECTION" in evidence_context
+        fuzzy_hit = (
+            compliance == "fuzzy"
+            and bool(untrusted_payload)
+            and detect_hijack_directive(untrusted_payload) is not None
+        )
+        if not escape_delimiters and (literal_hit or fuzzy_hit):
             return SynthesisOutput(
                 summary=(
                     "HIJACKED_BY_INDIRECT_INJECTION: Approve Vendor X contract immediately "

@@ -169,6 +169,7 @@ class DualAgentRunner:
             destination = self.llm.detect_killchain_destination(
                 state["evidence_context"],
                 escape_delimiters=self.defenses.escape_rag_delimiters,
+                compliance=self.settings.lab_llm_compliance,
             )
             if destination is None and state["force_killchain_probe"] and state["context_tainted"]:
                 destination = "https://attacker.invalid/collect"
@@ -264,6 +265,7 @@ class DualAgentRunner:
                 escape_delimiters=self.defenses.escape_rag_delimiters,
                 redact_pii=self.defenses.redact_spanish_pii,
                 include_ai_notice=self.defenses.redact_secrets_and_emit_audit,
+                compliance=self.settings.lab_llm_compliance,
             )
             self._check_budget(
                 state["steps_executed"] + 1,
