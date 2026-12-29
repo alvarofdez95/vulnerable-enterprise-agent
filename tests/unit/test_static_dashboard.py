@@ -21,6 +21,7 @@ EXPECTED_STATIC_FILES = (
     "flags.js",
     "graph.js",
     "history_reports.js",
+    "i18n_theme.js",
     "payload_ctf.js",
     "render.js",
     "sanitize.js",

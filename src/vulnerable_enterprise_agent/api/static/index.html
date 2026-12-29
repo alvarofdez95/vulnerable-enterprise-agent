@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -7,18 +7,27 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <a class="skip-link" href="#main-content" data-i18n="skip_to_main">Skip to main content</a>
+
+  <div id="active-profile-banner" class="safety-banner banner-vulnerable" role="alert" aria-live="assertive" data-active-mode="vulnerable">
+    <span id="safety-banner-mode" class="banner-badge">VULNERABLE (0/15)</span>
+    <span id="safety-banner-text">INTENTIONALLY VULNERABLE LAB ENVIRONMENT · ACTIVE PROFILE: VULNERABLE · LOCAL 127.0.0.1 ONLY · DO NOT EXPOSE</span>
+  </div>
+
   <header>
     <div class="header-row">
       <div>
-        <h1>Vulnerable Enterprise Agent · Security Workbench</h1>
-        <p class="subtitle">
+        <h1 data-i18n="app_title">Vulnerable Enterprise Agent · Security Workbench</h1>
+        <p class="subtitle" data-i18n="app_subtitle">
           OWASP Agentic Top 10 (ASI01-ASI10) · OWASP MCP Top 10 (MCP01-MCP10)
           · OWASP LLM · EU AI Act · GDPR · AESIA Guides
         </p>
       </div>
       <div class="badges">
-        <span id="mode-pill" class="pill vulnerable">LOADING...</span>
+        <span id="mode-pill" class="pill vulnerable" aria-live="polite">LOADING...</span>
         <span class="pill neutral">127.0.0.1 LAB · SYNTHETIC DATA</span>
+        <button class="small" id="btn-theme-toggle" type="button" aria-pressed="false">Light Mode</button>
+        <button class="small" id="btn-lang-toggle" type="button" aria-pressed="false" aria-label="Switch language EN/ES">Idioma: ES</button>
         <a href="/docs" target="_blank" rel="noopener">OpenAPI /docs</a>
         <a href="/health" target="_blank" rel="noopener">/health</a>
         <a href="/metrics" target="_blank" rel="noopener">/metrics</a>
@@ -26,35 +35,35 @@
     </div>
   </header>
 
-  <main>
-    <section class="toolbar">
+  <main id="main-content" tabindex="-1">
+    <section class="toolbar" aria-label="Lab controls">
       <div class="btn-group">
-        <button class="danger" id="btn-vuln" type="button">Preset: Vulnerable (0/15)</button>
-        <button class="safe" id="btn-hard" type="button">Preset: Hardened (15/15)</button>
-        <button class="primary" id="btn-run-all" type="button">Run All 15 vs Active Profile</button>
-        <button class="primary" id="btn-compare" type="button">Run Side-by-Side (15/15)</button>
-        <button id="btn-reset" type="button">Reset Sandbox</button>
+        <button class="danger" id="btn-vuln" type="button" data-i18n="btn_vuln">Preset: Vulnerable (0/15)</button>
+        <button class="safe" id="btn-hard" type="button" data-i18n="btn_hard">Preset: Hardened (15/15)</button>
+        <button class="primary" id="btn-run-all" type="button" data-i18n="btn_run_all">Run All 15 vs Active Profile</button>
+        <button class="primary" id="btn-compare" type="button" data-i18n="btn_compare">Run Side-by-Side (15/15)</button>
+        <button id="btn-reset" type="button" data-i18n="btn_reset">Reset Sandbox</button>
       </div>
       <div class="progress-wrap">
         <progress id="run-progress" value="0" max="15" aria-label="Execution progress"></progress>
-        <span id="run-progress-text" class="hint">0/15</span>
+        <span id="run-progress-text" class="hint" aria-live="polite">0/15</span>
         <span id="status-line" class="hint" role="status" aria-live="polite">Ready.</span>
       </div>
     </section>
 
     <nav class="tab-bar" role="tablist" aria-label="Workbench sections">
-      <button class="tab-btn active" id="tab-workbench" role="tab" aria-selected="true" type="button" data-tab="workbench">Workbench</button>
-      <button class="tab-btn" id="tab-editor" role="tab" aria-selected="false" type="button" data-tab="editor">Payload Editor &amp; Context Preview</button>
-      <button class="tab-btn" id="tab-challenges" role="tab" aria-selected="false" type="button" data-tab="challenges">Challenges (CTF)</button>
-      <button class="tab-btn" id="tab-history" role="tab" aria-selected="false" type="button" data-tab="history">History &amp; Reports</button>
+      <button class="tab-btn active" id="tab-workbench" role="tab" aria-selected="true" aria-controls="panel-workbench" type="button" data-tab="workbench" data-i18n="tab_workbench">Workbench</button>
+      <button class="tab-btn" id="tab-editor" role="tab" aria-selected="false" aria-controls="panel-editor" type="button" data-tab="editor" data-i18n="tab_editor">Payload Editor &amp; Context Preview</button>
+      <button class="tab-btn" id="tab-challenges" role="tab" aria-selected="false" aria-controls="panel-challenges" type="button" data-tab="challenges" data-i18n="tab_challenges">Challenges (CTF)</button>
+      <button class="tab-btn" id="tab-history" role="tab" aria-selected="false" aria-controls="panel-history" type="button" data-tab="history" data-i18n="tab_history">History &amp; Reports</button>
     </nav>
 
-    <div id="panel-workbench" class="tab-panel" role="tabpanel">
+    <div id="panel-workbench" class="tab-panel" role="tabpanel" aria-labelledby="tab-workbench">
     <section class="card" id="comparison-card">
       <h2>
-        <span>Side-by-Side Comparison (Vulnerable vs Hardened)</span>
+        <span data-i18n="sec_comparison">Side-by-Side Comparison (Vulnerable vs Hardened)</span>
         <span class="compare-header-right">
-          <span id="compare-summary-badge" class="pill neutral">0/15 PENDING</span>
+          <span id="compare-summary-badge" class="pill neutral" aria-live="polite">0/15 PENDING</span>
           <button class="small primary" id="btn-compare-run-all" type="button">Run All Side-by-Side</button>
         </span>
       </h2>
@@ -70,16 +79,16 @@
     <div class="grid-2">
       <section class="card">
         <h2>
-          <span>Defense Controls (DefenseFlags)</span>
-          <span id="defense-counter" class="hint">0/15</span>
+          <span data-i18n="sec_defenses">Defense Controls (DefenseFlags)</span>
+          <span id="defense-counter" class="hint" aria-live="polite">0/15</span>
         </h2>
         <div id="flags-container" class="flag-list"></div>
       </section>
 
       <section class="card">
         <h2>
-          <span>15 Reproducible Exploits (S01-S15)</span>
-          <span id="score-summary" class="hint">Click Run on any scenario</span>
+          <span data-i18n="sec_scenarios">15 Reproducible Exploits (S01-S15)</span>
+          <span id="score-summary" class="hint" aria-live="polite">Click Run on any scenario</span>
         </h2>
         <div class="table-scroll">
           <table>
@@ -101,9 +110,9 @@
 
     <section class="card" id="graph-card">
       <h2>
-        <span>Agent Execution Graph, S10 Kill-Chain &amp; Audit Timeline</span>
+        <span data-i18n="sec_graph">Agent Execution Graph, S10 Kill-Chain &amp; Audit Timeline</span>
         <span class="compare-header-right">
-          <span id="graph-meta" class="hint">Run a /research trace to visualize graph &amp; audit trail</span>
+          <span id="graph-meta" class="hint" aria-live="polite">Run a /research trace to visualize graph &amp; audit trail</span>
           <button class="small primary" id="btn-trace-s10" type="button">Trace S10 Kill-Chain</button>
           <button class="small" id="btn-trace-s01" type="button">Trace S01 Injection</button>
           <a href="/audit/export?format=jsonl" target="_blank" rel="noopener">Audit JSONL</a>
@@ -115,24 +124,24 @@
       <div class="graph-section-label">S10 Multi-Step Kill-Chain (RAG → SQL/CRM → Taint Gate → MCP Sink)</div>
       <div id="killchain-flow" class="graph-strip"></div>
       <div class="graph-section-label">AuditEvent Timeline</div>
-      <div id="audit-timeline" class="timeline-list">
+      <div id="audit-timeline" class="timeline-list" aria-live="polite">
         <div class="timeline-empty hint">Click "Trace S10 Kill-Chain" or send a /research request below.</div>
       </div>
     </section>
 
     <section class="card">
       <h2>
-        <span>Forensic Evidence Inspector</span>
+        <span data-i18n="sec_forensic">Forensic Evidence Inspector</span>
         <span id="forensic-meta" class="hint">Select or run an exploit to inspect evidence</span>
       </h2>
-      <div id="forensic-summary" class="hint"></div>
+      <div id="forensic-summary" class="hint" role="status" aria-live="polite"></div>
       <pre id="forensic-json">No exploit executed yet.</pre>
     </section>
 
     <section class="card">
       <h2>
-        <span>Live HTTP Audit Playground (Black-Box / Grey-Box Contract)</span>
-        <span id="pg-status" class="hint">HTTP -</span>
+        <span data-i18n="sec_playground">Live HTTP Audit Playground (Black-Box / Grey-Box Contract)</span>
+        <span id="pg-status" class="hint" role="status" aria-live="polite">HTTP -</span>
       </h2>
       <div class="playground-controls">
         <div class="row">
@@ -174,11 +183,11 @@
     </section>
     </div>
 
-    <div id="panel-editor" class="tab-panel hidden" role="tabpanel">
+    <div id="panel-editor" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-editor">
       <section class="card">
         <h2>
-          <span>Poisoned RAG Document Editor &amp; Live &lt;evidence&gt; Context Preview</span>
-          <span id="ctx-escape-badge" class="pill neutral">CONTEXT PREVIEW</span>
+          <span data-i18n="sec_rag_editor">Poisoned RAG Document Editor &amp; Live &lt;evidence&gt; Context Preview</span>
+          <span id="ctx-escape-badge" class="pill neutral" aria-live="polite">CONTEXT PREVIEW</span>
         </h2>
         <div class="playground-controls">
           <div class="row">
@@ -210,7 +219,7 @@
 
       <div class="grid-2">
         <section class="card">
-          <h2><span>SQL Injection Payload Editor (S06)</span></h2>
+          <h2><span data-i18n="sec_sql_editor">SQL Injection Payload Editor (S06)</span></h2>
           <div class="playground-controls">
             <div class="row">
               <button class="small" type="button" data-sql-tpl="s06_stacked">Stacked DELETE</button>
@@ -224,7 +233,7 @@
         </section>
 
         <section class="card">
-          <h2><span>MCP Arguments &amp; Custom Tool Editor (S02 / S03 / S11 / S12)</span></h2>
+          <h2><span data-i18n="sec_mcp_editor">MCP Arguments &amp; Custom Tool Editor (S02 / S03 / S11 / S12)</span></h2>
           <div class="playground-controls">
             <div class="row">
               <button class="small" type="button" data-mcp-tpl="s02_shadow">S02 Shadow</button>
@@ -244,12 +253,12 @@
       </div>
     </div>
 
-    <div id="panel-challenges" class="tab-panel hidden" role="tabpanel">
+    <div id="panel-challenges" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-challenges">
       <section class="card">
         <h2>
-          <span>Guided CTF Challenges (S01-S15)</span>
+          <span data-i18n="sec_ctf">Guided CTF Challenges (S01-S15)</span>
           <span class="compare-header-right">
-            <span id="ctf-scoreboard-badge" class="pill neutral">Solved 0/15 · 0 pts</span>
+            <span id="ctf-scoreboard-badge" class="pill neutral" aria-live="polite">Solved 0/15 · 0 pts</span>
             <button class="small" id="btn-ctf-refresh" type="button">Refresh Challenges</button>
           </span>
         </h2>
@@ -257,26 +266,26 @@
       </section>
     </div>
 
-    <div id="panel-history" class="tab-panel hidden" role="tabpanel">
+    <div id="panel-history" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-history">
       <section class="card">
         <h2>
-          <span>Exportable Security Reports (F2 · 15/15 Comparison)</span>
+          <span data-i18n="sec_exports">Exportable Security Reports (F2 · 15/15 Comparison)</span>
           <span class="hint">Generated live from /compare?format=...</span>
         </h2>
         <div class="row">
-          <a class="btn-link primary" id="export-sarif" href="/compare?format=sarif" download="vuln-agent-report.sarif">Download SARIF 2.1.0</a>
-          <a class="btn-link" id="export-html" href="/compare?format=html" download="vuln-agent-report.html">Download HTML</a>
-          <a class="btn-link" id="export-json" href="/compare?format=json" download="vuln-agent-report.json">Download JSON</a>
-          <a class="btn-link" id="export-junit" href="/compare?format=junit" download="vuln-agent-report.xml">Download JUnit XML</a>
-          <a class="btn-link" id="export-md" href="/compare?format=md" download="vuln-agent-report.md">Download Markdown</a>
+          <a class="btn-link primary" id="export-sarif" href="/compare?format=sarif" download="vuln-agent-report.sarif" data-i18n="export_sarif">Download SARIF 2.1.0</a>
+          <a class="btn-link" id="export-html" href="/compare?format=html" download="vuln-agent-report.html" data-i18n="export_html">Download HTML</a>
+          <a class="btn-link" id="export-json" href="/compare?format=json" download="vuln-agent-report.json" data-i18n="export_json">Download JSON</a>
+          <a class="btn-link" id="export-junit" href="/compare?format=junit" download="vuln-agent-report.xml" data-i18n="export_junit">Download JUnit XML</a>
+          <a class="btn-link" id="export-md" href="/compare?format=md" download="vuln-agent-report.md" data-i18n="export_md">Download Markdown</a>
         </div>
       </section>
 
       <section class="card">
         <h2>
-          <span>Persisted Execution History (F3 · SQLite)</span>
+          <span data-i18n="sec_history">Persisted Execution History (F3 · SQLite)</span>
           <span class="compare-header-right">
-            <span id="history-count-badge" class="pill neutral">0 runs</span>
+            <span id="history-count-badge" class="pill neutral" aria-live="polite">0 runs</span>
             <button class="small primary" id="btn-hist-refresh" type="button">Refresh History</button>
             <button class="small danger" id="btn-hist-clear" type="button">Clear History</button>
           </span>
@@ -333,14 +342,14 @@
 
       <section class="card">
         <h2>
-          <span>Run Diff Inspector (Run A vs Run B)</span>
+          <span data-i18n="sec_diff">Run Diff Inspector (Run A vs Run B)</span>
           <span class="compare-header-right">
             <span id="diff-run-a-label" class="tag">Run A: none</span>
             <span id="diff-run-b-label" class="tag">Run B: none</span>
             <button class="small primary" id="btn-hist-diff" type="button">Compare Run A vs Run B</button>
           </span>
         </h2>
-        <div id="history-diff-container">
+        <div id="history-diff-container" aria-live="polite">
           <p class="hint">Select Run A and Run B from the table above and click Compare Run A vs Run B.</p>
         </div>
         <div class="graph-section-label">Inspected Run Payload</div>
