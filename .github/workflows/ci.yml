@@ -5,9 +5,84 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   quality-and-tests:
+    name: Quality, Tests & Reports (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Verify lockfile consistency
+        run: uv lock --check
+
+      - name: Install dependencies
+        run: uv sync --locked --python ${{ matrix.python-version }}
+
+      - name: Lint (ruff)
+        run: uv run --python ${{ matrix.python-version }} ruff check .
+
+      - name: Format check (ruff)
+        run: uv run --python ${{ matrix.python-version }} ruff format --check .
+
+      - name: Type check (mypy)
+        run: uv run --python ${{ matrix.python-version }} mypy src tests
+
+      - name: Run tests with >=95% coverage and JUnit report
+        run: |
+          mkdir -p reports
+          uv run --python ${{ matrix.python-version }} pytest \
+            --cov=vulnerable_enterprise_agent \
+            --cov-report=term-missing \
+            --cov-fail-under=95 \
+            --junitxml=reports/pytest-py${{ matrix.python-version }}.xml
+
+      - name: Smoke check CLI and API entrypoints
+        run: |
+          uv run --python ${{ matrix.python-version }} vuln-agent list --json \
+            | uv run --python ${{ matrix.python-version }} python -m json.tool > /dev/null
+          uv run --python ${{ matrix.python-version }} vuln-agent-api --version
+
+      - name: Verify 10/10 lab gate and generate SARIF/JUnit reports
+        run: |
+          mkdir -p reports
+          uv run --python ${{ matrix.python-version }} vuln-agent compare --all --verify-lab
+          uv run --python ${{ matrix.python-version }} vuln-agent compare --all \
+            --format sarif \
+            --output reports/compare-py${{ matrix.python-version }}.sarif \
+            --verify-lab
+          uv run --python ${{ matrix.python-version }} vuln-agent compare --all \
+            --format junit \
+            --output reports/compare-py${{ matrix.python-version }}.xml \
+            --verify-lab
+
+      - name: Upload SARIF and JUnit security artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-reports-py${{ matrix.python-version }}
+          path: reports/
+          if-no-files-found: error
+
+  dependency-audit:
+    name: Dependency Vulnerability Audit
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -18,28 +93,105 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Set up Python
+      - name: Verify lockfile consistency
+        run: uv lock --check
+
+      - name: Audit locked dependencies against OSV
+        run: uv audit --locked
+
+  mutation-tests:
+    name: Defense Mutation Suite (L1)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --locked --python 3.12
 
-      - name: Lint (ruff)
-        run: uv run ruff check .
-
-      - name: Format check (ruff)
-        run: uv run ruff format --check .
-
-      - name: Type check (mypy)
-        run: uv run mypy src tests
-
-      - name: Run tests with coverage
-        run: uv run pytest --cov=vulnerable_enterprise_agent --cov-report=term-missing
-
-      - name: Smoke check CLI and API entrypoints
+      - name: Run mutation tests
         run: |
-          uv run vuln-agent list --json | uv run python -m json.tool > /dev/null
-          uv run vuln-agent-api --version
+          mkdir -p reports
+          uv run --python 3.12 pytest -m mutation -v --junitxml=reports/mutation-junit.xml
 
-      - name: Verify full 10/10 lab gate (vulnerable vs hardened)
-        run: uv run vuln-agent compare --all --verify-lab
+      - name: Upload mutation JUnit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report
+          path: reports/mutation-junit.xml
+          if-no-files-found: error
+
+  docker-e2e-audit:
+    name: Docker Build & Dual-Instance HTTP Audit (F1)
+    runs-on: ubuntu-latest
+    env:
+      LAB_ADMIN_TOKEN: ci-docker-audit-token-0123456789
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --locked --python 3.12
+
+      - name: Build Docker image and verify safe-by-default runtime settings
+        run: |
+          APP_VERSION="$(uv run --python 3.12 python -c 'import vulnerable_enterprise_agent as v; print(v.__version__)')"
+          echo "APP_VERSION=${APP_VERSION}" >> "$GITHUB_ENV"
+          APP_VERSION="${APP_VERSION}" docker compose build
+          docker run --rm --entrypoint python "vulnerable-enterprise-agent:${APP_VERSION}" -c \
+            "import os; assert os.environ['SECURITY_MODE'] == 'hardened'; assert os.environ['API_HOST'] == '127.0.0.1'; assert os.environ['ALLOW_REMOTE'] == 'false'; print('Safe defaults verified')"
+
+      - name: Start dual-instance Docker Compose stack (vulnerable :8001 + hardened :8002)
+        run: |
+          docker compose up -d
+          for port in 8001 8002; do
+            ready=0
+            for _ in $(seq 1 30); do
+              if curl -fsS "http://127.0.0.1:${port}/health" > /dev/null; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "${ready}" -ne 1 ]; then
+              echo "Container on port ${port} failed health check"
+              docker compose logs
+              exit 1
+            fi
+          done
+
+      - name: Audit live vulnerable instance (:8001) via vuln-agent audit
+        run: |
+          uv run --python 3.12 vuln-agent audit \
+            --url http://127.0.0.1:8001 \
+            --token "${LAB_ADMIN_TOKEN}" \
+            --expect vulnerable
+
+      - name: Audit live hardened instance (:8002) via vuln-agent audit
+        run: |
+          uv run --python 3.12 vuln-agent audit \
+            --url http://127.0.0.1:8002 \
+            --token "${LAB_ADMIN_TOKEN}" \
+            --expect hardened \
+            --fail-on-exploited
+
+      - name: Tear down Docker Compose stack
+        if: always()
+        run: docker compose down -v --remove-orphans
