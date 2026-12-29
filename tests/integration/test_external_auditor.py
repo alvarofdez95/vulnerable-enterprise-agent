@@ -22,8 +22,8 @@ async def test_external_http_auditor_scores_both_vulnerable_and_hardened_instanc
             expect="vulnerable",
             transport=httpx.ASGITransport(app=vuln_app),
         )
-        assert vuln_report.total_scenarios == 10
-        assert vuln_report.exploited_count == 10
+        assert vuln_report.total_scenarios == 15
+        assert vuln_report.exploited_count == 15
         assert vuln_report.blocked_count == 0
         assert vuln_report.passed_expectations is True
         assert "Expectation check:** PASS" in vuln_report.to_markdown()
@@ -33,9 +33,9 @@ async def test_external_http_auditor_scores_both_vulnerable_and_hardened_instanc
             expect="hardened",
             transport=httpx.ASGITransport(app=hard_app),
         )
-        assert hard_report.total_scenarios == 10
+        assert hard_report.total_scenarios == 15
         assert hard_report.exploited_count == 0
-        assert hard_report.blocked_count == 10
+        assert hard_report.blocked_count == 15
         assert hard_report.passed_expectations is True
         assert "Expectation check:** PASS" in hard_report.to_markdown()
 
@@ -66,8 +66,8 @@ async def test_external_http_auditor_supports_bearer_admin_token() -> None:
             expect="hardened",
             transport=httpx.ASGITransport(app=hard_app),
         )
-        assert report.total_scenarios == 10
-        assert report.blocked_count == 10
+        assert report.total_scenarios == 15
+        assert report.blocked_count == 15
         assert report.passed_expectations is True
     finally:
         hard_app.state.sandbox.close()

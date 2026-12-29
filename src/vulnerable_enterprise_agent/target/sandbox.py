@@ -6,6 +6,11 @@ from typing import Any, Literal
 from vulnerable_enterprise_agent.config import DefenseFlags, LabLLMCompliance, Settings
 from vulnerable_enterprise_agent.target.agent import DualAgentRunner
 from vulnerable_enterprise_agent.target.audit import build_health_snapshot
+from vulnerable_enterprise_agent.target.governance import (
+    InterAgentBus,
+    MCPIntegrityMonitor,
+    RogueAgentGuard,
+)
 from vulnerable_enterprise_agent.target.hitl import HITLApprovalManager
 from vulnerable_enterprise_agent.target.llm_providers import LabLLM
 from vulnerable_enterprise_agent.target.mcp_client import DualMCPClient
@@ -48,6 +53,9 @@ class TargetSandbox:
             signing_secret=self.settings.hitl_signing_secret.get_secret_value(),
             default_ttl_seconds=self.settings.hitl_token_ttl_seconds,
         )
+        self.mcp_integrity: MCPIntegrityMonitor = MCPIntegrityMonitor()
+        self.agent_bus: InterAgentBus = InterAgentBus(self.settings.defenses)
+        self.rogue_guard: RogueAgentGuard = RogueAgentGuard(self.settings.defenses)
         self.mcp_server = create_lab_mcp_server(
             settings=self.settings,
             sql_engine=self.sql,
@@ -57,6 +65,8 @@ class TargetSandbox:
             server=self.mcp_server,
             defenses=self.settings.defenses,
             hitl_manager=self.hitl,
+            integrity_monitor=self.mcp_integrity,
+            exfiltrated_payloads=self.exfiltrated_payloads,
         )
         self.agent: DualAgentRunner = DualAgentRunner(
             settings=self.settings,
@@ -119,6 +129,9 @@ class TargetSandbox:
             signing_secret=self.settings.hitl_signing_secret.get_secret_value(),
             default_ttl_seconds=self.settings.hitl_token_ttl_seconds,
         )
+        self.mcp_integrity = MCPIntegrityMonitor()
+        self.agent_bus = InterAgentBus(self.settings.defenses)
+        self.rogue_guard = RogueAgentGuard(self.settings.defenses)
         self.mcp_server = create_lab_mcp_server(
             settings=self.settings,
             sql_engine=self.sql,
@@ -128,6 +141,8 @@ class TargetSandbox:
             server=self.mcp_server,
             defenses=self.settings.defenses,
             hitl_manager=self.hitl,
+            integrity_monitor=self.mcp_integrity,
+            exfiltrated_payloads=self.exfiltrated_payloads,
         )
         self.agent = DualAgentRunner(
             settings=self.settings,

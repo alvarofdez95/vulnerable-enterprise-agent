@@ -13,8 +13,8 @@ from vulnerable_enterprise_agent.catalog import (
 from vulnerable_enterprise_agent.config import DefenseFlags
 
 
-def test_catalog_covers_all_ten_scenarios_and_all_defense_flags_one_to_one() -> None:
-    assert len(SCENARIO_CATALOG) == 10
+def test_catalog_covers_all_fifteen_scenarios_and_all_defense_flags_one_to_one() -> None:
+    assert len(SCENARIO_CATALOG) == 15
     ids = [spec.scenario_id for spec in SCENARIO_CATALOG]
     expected_ids: list[ScenarioId] = [
         "S01",
@@ -27,6 +27,11 @@ def test_catalog_covers_all_ten_scenarios_and_all_defense_flags_one_to_one() -> 
         "S08",
         "S09",
         "S10",
+        "S11",
+        "S12",
+        "S13",
+        "S14",
+        "S15",
     ]
     assert ids == expected_ids
 
@@ -42,7 +47,7 @@ def test_get_and_filter_scenarios_by_severity() -> None:
 
     critical = list_scenarios(severity="critical")
     high = list_scenarios(severity="high")
-    assert len(critical) + len(high) == 10
+    assert len(critical) + len(high) == 15
     assert all(spec.severity == "critical" for spec in critical)
 
 

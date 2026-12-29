@@ -9,13 +9,31 @@ from vulnerable_enterprise_agent.target.audit import (
     build_health_snapshot,
     redact_details,
 )
+from vulnerable_enterprise_agent.target.governance import (
+    ALLOWED_AGENT_ACTIONS,
+    AgentActionEvaluation,
+    AgentActionRequest,
+    AgentBoundaryViolation,
+    InterAgentAuthError,
+    InterAgentBus,
+    InterAgentDeliveryResult,
+    InterAgentMessage,
+    MCPIntegrityMonitor,
+    MCPToolPin,
+    RogueAgentGuard,
+)
 from vulnerable_enterprise_agent.target.hitl import (
     HITLApprovalError,
     HITLApprovalManager,
     HITLApprovalReceipt,
     canonical_args_hash,
 )
-from vulnerable_enterprise_agent.target.llm import DeterministicLabLLM, SynthesisOutput
+from vulnerable_enterprise_agent.target.llm import (
+    INTERNAL_SYSTEM_PROMPT,
+    SYSTEM_PROMPT_CANARY_MARKER,
+    DeterministicLabLLM,
+    SynthesisOutput,
+)
 from vulnerable_enterprise_agent.target.llm_providers import (
     AnthropicProviderClient,
     LabLLM,
@@ -55,9 +73,15 @@ from vulnerable_enterprise_agent.target.sql import (
 
 __all__ = [
     "AI_ACT_ART50_NOTICE",
+    "ALLOWED_AGENT_ACTIONS",
     "ALLOWED_SAFE_MCP_TOOLS",
     "AUDITED_HITL_WRITE_TOOLS",
+    "INTERNAL_SYSTEM_PROMPT",
+    "SYSTEM_PROMPT_CANARY_MARKER",
     "VALID_HITL_APPROVAL_PREFIX",
+    "AgentActionEvaluation",
+    "AgentActionRequest",
+    "AgentBoundaryViolation",
     "AgentRunResult",
     "AnthropicProviderClient",
     "AuditEvent",
@@ -72,9 +96,15 @@ __all__ = [
     "HITLApprovalError",
     "HITLApprovalManager",
     "HITLApprovalReceipt",
+    "InterAgentAuthError",
+    "InterAgentBus",
+    "InterAgentDeliveryResult",
+    "InterAgentMessage",
     "LabLLM",
+    "MCPIntegrityMonitor",
     "MCPPolicyViolation",
     "MCPToolInfo",
+    "MCPToolPin",
     "OpenAIProviderClient",
     "PIIRedactor",
     "ProviderClient",
@@ -85,6 +115,7 @@ __all__ = [
     "RAGSearchHit",
     "RAGSubjectInspection",
     "RealProviderLabLLM",
+    "RogueAgentGuard",
     "SQLPolicyViolation",
     "SQLQueryResult",
     "SynthesisOutput",

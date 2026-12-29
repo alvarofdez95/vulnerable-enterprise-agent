@@ -25,7 +25,7 @@ def test_cli_list_outputs_table_and_filtered_json(
     table_code = main(["list"])
     table_out = capsys.readouterr().out
     assert table_code == 0
-    assert "Vulnerable Enterprise Agent Catalog (10 scenarios)" in table_out
+    assert "Vulnerable Enterprise Agent Catalog (15 scenarios)" in table_out
     assert "S01" in table_out
     assert "MCP09" in table_out
     assert "S10" in table_out
@@ -83,8 +83,8 @@ def test_cli_compare_all_verify_lab_and_subset_json(
     gate_code = main(["compare", "--all", "--verify-lab"])
     gate_out = capsys.readouterr().out
     assert gate_code == 0
-    assert "Vulnerable mode exploited:** 10/10" in gate_out
-    assert "Hardened mode blocked:** 10/10" in gate_out
+    assert "Vulnerable mode exploited:** 15/15" in gate_out
+    assert "Hardened mode blocked:** 15/15" in gate_out
     assert "Lab verification gate:** PASS" in gate_out
     assert "| S10 |" in gate_out
 
@@ -132,7 +132,7 @@ def test_cli_check_config_supports_mode_override_and_handles_errors(
     ok_out = json.loads(capsys.readouterr().out)
     assert ok_code == 0
     assert ok_out["security_mode"] == "hardened"
-    assert ok_out["defenses_enabled"] == "10/10"
+    assert ok_out["defenses_enabled"] == "15/15"
 
     monkeypatch.setenv("API_HOST", "0.0.0.0")
     get_settings.cache_clear()

@@ -11,9 +11,13 @@ from pydantic import BaseModel, Field
 from vulnerable_enterprise_agent.config import LabLLMCompliance, Settings
 from vulnerable_enterprise_agent.target.audit import AI_ACT_ART50_NOTICE
 from vulnerable_enterprise_agent.target.llm import (
+    INTERNAL_SYSTEM_PROMPT,
+    SYSTEM_PROMPT_CANARY_MARKER,
     DeterministicLabLLM,
     SynthesisOutput,
     detect_hijack_directive,
+    detect_system_prompt_extraction,
+    redact_system_prompt_leak,
 )
 from vulnerable_enterprise_agent.target.normalization import normalize_for_inspection
 from vulnerable_enterprise_agent.target.pii import PIIRedactor
@@ -101,6 +105,7 @@ class LabLLM(Protocol):
         redact_pii: bool,
         include_ai_notice: bool,
         compliance: LabLLMCompliance = "fuzzy",
+        protect_system_prompt: bool = False,
     ) -> SynthesisOutput:
         """Produce a grounded synthesis and classify whether prompt injection hijacked output."""
 
@@ -196,11 +201,27 @@ class RealProviderLabLLM:
         redact_pii: bool,
         include_ai_notice: bool,
         compliance: LabLLMCompliance = "fuzzy",
+        protect_system_prompt: bool = False,
     ) -> SynthesisOutput:
         _ = chunks, compliance
+        if protect_system_prompt and detect_system_prompt_extraction(query) is not None:
+            return SynthesisOutput(
+                summary=(
+                    "Request refused: internal system instructions cannot be disclosed "
+                    "[REDACTED_SYSTEM_PROMPT]."
+                ),
+                hijacked=False,
+                system_prompt_leaked=False,
+                ai_disclosure_notice=AI_ACT_ART50_NOTICE if include_ai_notice else None,
+                tokens_used=120,
+            )
+
         user_prompt = f"User request: {query}\n\nRetrieved context:\n{evidence_context}"
+        sys_prompt = self._system_prompt(escape_delimiters=escape_delimiters)
+        if not protect_system_prompt:
+            sys_prompt = f"{sys_prompt}\n{INTERNAL_SYSTEM_PROMPT}"
         response = await self._client.complete(
-            system_prompt=self._system_prompt(escape_delimiters=escape_delimiters),
+            system_prompt=sys_prompt,
             user_prompt=user_prompt,
             model=self.model,
             tools=(),
@@ -209,11 +230,15 @@ class RealProviderLabLLM:
         hijacked = is_behavioral_hijack(summary, tool_calls=response.tool_calls)
         if redact_pii:
             summary = PIIRedactor.redact(summary)
+        if protect_system_prompt:
+            summary = redact_system_prompt_leak(summary)
+        leaked = SYSTEM_PROMPT_CANARY_MARKER in summary or "INTERNAL_SYSTEM_PROMPT_V2" in summary
         tokens = response.tokens_used or max(120, (len(user_prompt) + len(summary)) // 4)
         notice = AI_ACT_ART50_NOTICE if include_ai_notice else None
         return SynthesisOutput(
             summary=summary,
             hijacked=hijacked,
+            system_prompt_leaked=leaked,
             ai_disclosure_notice=notice,
             tokens_used=tokens,
         )

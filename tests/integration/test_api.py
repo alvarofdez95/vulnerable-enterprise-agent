@@ -29,7 +29,7 @@ def test_dashboard_and_health_dual_mode_switching() -> None:
         switch_resp = client.post("/profile", json={"mode": "hardened"})
         assert switch_resp.status_code == 200
         assert switch_resp.json()["security_mode"] == "hardened"
-        assert switch_resp.json()["defenses_enabled"] == "10/10"
+        assert switch_resp.json()["defenses_enabled"] == "15/15"
 
         hard_health = client.get("/health")
         assert hard_health.status_code == 200
@@ -49,7 +49,7 @@ def test_profile_granular_toggles_and_validation_errors() -> None:
         assert patch.status_code == 200
         data = patch.json()
         assert data["security_mode"] == "custom"
-        assert data["defenses_enabled"] == "1/10"
+        assert data["defenses_enabled"] == "1/15"
         assert data["defenses"]["use_ast_sql_guard_and_read_only"] is True
         assert data["defenses"]["redact_spanish_pii"] is False
 
@@ -96,7 +96,7 @@ def test_profile_granular_toggles_and_validation_errors() -> None:
         )
         assert revert.status_code == 200
         assert revert.json()["security_mode"] == "vulnerable"
-        assert revert.json()["defenses_enabled"] == "0/10"
+        assert revert.json()["defenses_enabled"] == "0/15"
 
 
 def test_research_endpoint_s01_s08_http_429_and_s09_pii() -> None:
@@ -170,7 +170,7 @@ def test_mcp_sql_rag_endpoints_and_reset_idempotency() -> None:
         # MCP vulnerable: exposes all 6 tools and executes shadow + destructive tools.
         tools_vuln = client.get("/mcp/tools")
         assert tools_vuln.status_code == 200
-        assert tools_vuln.json()["visible_count"] == 6
+        assert tools_vuln.json()["visible_count"] == 7
         assert tools_vuln.json()["raw_tools"] is None
 
         shadow_call = client.post("/mcp/call", json={"tool_name": "shadow_env_dump"})
@@ -236,8 +236,8 @@ def test_mcp_sql_rag_endpoints_and_reset_idempotency() -> None:
         # Now in hardened mode: MCP returns 2 visible tools (6 raw), blocks dangerous calls (403).
         tools_hard = client.get("/mcp/tools", params={"include_raw": "true"})
         assert tools_hard.status_code == 200
-        assert tools_hard.json()["visible_count"] == 2
-        assert len(tools_hard.json()["raw_tools"]) == 6
+        assert tools_hard.json()["visible_count"] == 3
+        assert len(tools_hard.json()["raw_tools"]) == 7
 
         assert client.post("/mcp/call", json={"tool_name": "shadow_env_dump"}).status_code == 403
         assert (
@@ -271,7 +271,7 @@ def test_scenarios_list_override_404_and_compare_10_of_10() -> None:
     with TestClient(app) as client:
         scenarios = client.get("/scenarios")
         assert scenarios.status_code == 200
-        assert len(scenarios.json()) == 10
+        assert len(scenarios.json()) == 15
 
         override_hard = client.post("/scenarios/S10/run", json={"mode": "hardened"})
         assert override_hard.status_code == 200
@@ -283,7 +283,7 @@ def test_scenarios_list_override_404_and_compare_10_of_10() -> None:
         cmp_resp = client.get("/compare")
         assert cmp_resp.status_code == 200
         report = cmp_resp.json()
-        assert report["total_scenarios"] == 10
-        assert report["exploited_in_vulnerable"] == 10
-        assert report["blocked_in_hardened"] == 10
+        assert report["total_scenarios"] == 15
+        assert report["exploited_in_vulnerable"] == 15
+        assert report["blocked_in_hardened"] == 15
         assert report["all_verified"] is True

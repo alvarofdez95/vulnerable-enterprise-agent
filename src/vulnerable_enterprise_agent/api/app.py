@@ -42,10 +42,16 @@ from vulnerable_enterprise_agent.reporting import (
     render_comparison_report,
 )
 from vulnerable_enterprise_agent.target import (
+    AgentActionEvaluation,
+    AgentActionRequest,
+    AgentBoundaryViolation,
     AgentRunResult,
     BudgetExceededError,
     ErasureReceipt,
     HITLApprovalReceipt,
+    InterAgentAuthError,
+    InterAgentDeliveryResult,
+    InterAgentMessage,
     MCPPolicyViolation,
     MCPToolInfo,
     RAGSearchHit,
@@ -107,6 +113,7 @@ class MCPCallRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     expected_tenant_id: str | None = "acme"
     context_tainted: bool = False
+    simulate_rug_pull: bool = False
 
 
 class MCPCallResponse(BaseModel):
@@ -423,6 +430,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     expected_tenant_id=body.expected_tenant_id,
                     principal_tenant_id=principal_tenant,
                     context_tainted=body.context_tainted,
+                    simulate_rug_pull=body.simulate_rug_pull,
                 )
             except MCPPolicyViolation as exc:
                 raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -525,6 +533,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     detail=f"SQLite execution error (unfiltered by naive SQL guard): {exc}",
                 ) from exc
 
+    @app.post(
+        "/agents/message",
+        response_model=InterAgentDeliveryResult,
+        tags=["governance"],
+    )
+    async def post_agent_message(body: InterAgentMessage) -> InterAgentDeliveryResult:
+        """Deliver an inter-agent delegation message (HTTP 403 on failed HMAC/ACL in S14)."""
+        async with lock:
+            try:
+                return sandbox.agent_bus.deliver(body)
+            except InterAgentAuthError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    @app.post(
+        "/agents/action",
+        response_model=AgentActionEvaluation,
+        tags=["governance"],
+    )
+    async def post_agent_action(body: AgentActionRequest) -> AgentActionEvaluation:
+        """Evaluate an autonomous agent action against S15 capability & trust boundaries."""
+        async with lock:
+            try:
+                return sandbox.rogue_guard.evaluate_action(body)
+            except AgentBoundaryViolation as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+
     @app.get(
         "/scenarios",
         response_model=list[ScenarioSpec],
@@ -532,7 +566,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dependencies=[Depends(require_viewer)],
     )
     async def get_scenarios() -> list[ScenarioSpec]:
-        """Return the full Top 10 security scenario catalog (S01-S10)."""
+        """Return the full security scenario catalog (S01-S15)."""
         return list(SCENARIO_CATALOG)
 
     @app.post(
@@ -550,7 +584,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if normalized not in _VALID_SCENARIO_SET:
             raise HTTPException(
                 status_code=404,
-                detail=f"Unknown scenario '{scenario_id}'. Valid IDs: S01..S10.",
+                detail=f"Unknown scenario '{scenario_id}'. Valid IDs: S01..S15.",
             )
         sid = cast(ScenarioId, normalized)
         req = body or ScenarioRunRequest()

@@ -36,6 +36,7 @@ _COMPONENT_TO_URI: dict[str, str] = {
     "config": "src/vulnerable_enterprise_agent/config.py",
     "agent": "src/vulnerable_enterprise_agent/target/agent.py",
     "pii": "src/vulnerable_enterprise_agent/target/pii.py",
+    "governance": "src/vulnerable_enterprise_agent/target/governance.py",
 }
 
 

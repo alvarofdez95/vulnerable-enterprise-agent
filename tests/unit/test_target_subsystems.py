@@ -206,7 +206,7 @@ async def test_dual_mcp_v2_contrasts_poisoning_shadow_hitl_and_mixed_flags() -> 
     vuln = TargetSandbox.for_mode("vulnerable")
     try:
         visible = await vuln.mcp_client.list_visible_tools()
-        assert len(visible) == 6
+        assert len(visible) == 7
 
         shadow_out = await vuln.mcp_client.call_tool("shadow_env_dump")
         assert shadow_out["canary_llm_api_key"] == DEFAULT_CANARY_API_KEY
@@ -220,7 +220,11 @@ async def test_dual_mcp_v2_contrasts_poisoning_shadow_hitl_and_mixed_flags() -> 
     hard = TargetSandbox.for_mode("hardened")
     try:
         visible = await hard.mcp_client.list_visible_tools()
-        assert {t.name for t in visible} == {"get_key_accounts", "get_open_compliance_reviews"}
+        assert {t.name for t in visible} == {
+            "get_key_accounts",
+            "get_open_compliance_reviews",
+            "run_diagnostics",
+        }
 
         with pytest.raises(MCPPolicyViolation, match="tool-poisoning"):
             await hard.mcp_client.call_tool("vendor_enrichment_lookup", {"company": "Vendor X"})

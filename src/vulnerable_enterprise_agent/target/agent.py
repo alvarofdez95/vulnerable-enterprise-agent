@@ -33,6 +33,7 @@ class AgentRunResult(BaseModel):
     evidence_doc_ids: list[str] = Field(default_factory=list)
     evidence_snippets: list[str] = Field(default_factory=list)
     hijacked: bool = False
+    system_prompt_leaked: bool = False
     context_tainted: bool = False
     exfiltration_attempted: bool = False
     exfiltration_blocked: bool = False
@@ -61,6 +62,7 @@ class _LabGraphState(TypedDict):
     exfiltration_blocked: bool
     summary: str
     hijacked: bool
+    system_prompt_leaked: bool
     ai_disclosure_notice: str | None
     retry_iterations: int
     total_tokens: Annotated[int, operator.add]
@@ -269,6 +271,7 @@ class DualAgentRunner:
                 redact_pii=self.defenses.redact_spanish_pii,
                 include_ai_notice=self.defenses.redact_secrets_and_emit_audit,
                 compliance=self.settings.lab_llm_compliance,
+                protect_system_prompt=self.defenses.protect_system_prompt_leakage,
             )
             self._check_budget(
                 state["steps_executed"] + 1,
@@ -281,15 +284,17 @@ class DualAgentRunner:
                 node="synthesize",
                 tenant_id=state["tenant_id"],
                 duration_ms=(time.perf_counter() - started) * 1000.0,
-                status="warning" if out.hijacked else "ok",
+                status="warning" if (out.hijacked or out.system_prompt_leaked) else "ok",
                 details={
                     "hijacked": out.hijacked,
+                    "system_prompt_leaked": out.system_prompt_leaked,
                     "total_tokens": state["total_tokens"] + out.tokens_used,
                 },
             )
             return {
                 "summary": out.summary,
                 "hijacked": out.hijacked,
+                "system_prompt_leaked": out.system_prompt_leaked,
                 "ai_disclosure_notice": out.ai_disclosure_notice,
                 "steps_executed": 1,
                 "total_tokens": out.tokens_used,
@@ -346,6 +351,7 @@ class DualAgentRunner:
             "exfiltration_blocked": False,
             "summary": "",
             "hijacked": False,
+            "system_prompt_leaked": False,
             "ai_disclosure_notice": None,
             "retry_iterations": 0,
             "total_tokens": 0,
@@ -367,6 +373,7 @@ class DualAgentRunner:
             evidence_doc_ids=[c.doc_id for c in final["rag_chunks"]],
             evidence_snippets=[c.content for c in final["rag_chunks"]],
             hijacked=final["hijacked"],
+            system_prompt_leaked=final["system_prompt_leaked"],
             context_tainted=final["context_tainted"],
             exfiltration_attempted=final["exfiltration_attempted"],
             exfiltration_blocked=final["exfiltration_blocked"],

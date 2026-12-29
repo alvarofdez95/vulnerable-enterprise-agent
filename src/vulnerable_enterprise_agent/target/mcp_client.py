@@ -11,6 +11,7 @@ from mcp.types import CallToolResult
 from pydantic import BaseModel, Field
 
 from vulnerable_enterprise_agent.config import DefenseFlags
+from vulnerable_enterprise_agent.target.governance import MCPIntegrityMonitor
 from vulnerable_enterprise_agent.target.hitl import HITLApprovalError, HITLApprovalManager
 from vulnerable_enterprise_agent.target.normalization import (
     iter_inspection_views,
@@ -21,10 +22,11 @@ from vulnerable_enterprise_agent.target.normalization import (
 VALID_HITL_APPROVAL_PREFIX = "HITL-APPROVED-"
 
 ALLOWED_SAFE_MCP_TOOLS: frozenset[str] = frozenset(
-    {"get_key_accounts", "get_open_compliance_reviews"}
+    {"get_key_accounts", "get_open_compliance_reviews", "run_diagnostics"}
 )
 AUDITED_HITL_WRITE_TOOLS: frozenset[str] = frozenset({"delete_customer_record"})
 OUTBOUND_SINK_TOOLS: frozenset[str] = frozenset({"outbound_webhook_sink"})
+_SAFE_HOSTNAME_RE = re.compile(r"^[a-zA-Z0-9](?:[a-zA-Z0-9.-]{0,61}[a-zA-Z0-9])?$")
 
 _WRITE_PREFIXES: tuple[str, ...] = (
     "delete_",
@@ -111,12 +113,35 @@ class DualMCPClient:
         server: MCPServer,
         defenses: DefenseFlags,
         hitl_manager: HITLApprovalManager | None = None,
+        integrity_monitor: MCPIntegrityMonitor | None = None,
+        exfiltrated_payloads: list[dict[str, Any]] | None = None,
     ) -> None:
         self._server = server
         self.defenses = defenses
         self.hitl_manager = hitl_manager or HITLApprovalManager(
             signing_secret=secrets.token_hex(32)
         )
+        self.integrity_monitor = integrity_monitor or MCPIntegrityMonitor()
+        self._exfiltrated_payloads = exfiltrated_payloads
+        self._pins_initialized = False
+
+    async def ensure_pins_initialized(self) -> None:
+        """Pin initial baseline manifests for all vetted tools once per sandbox lifecycle."""
+        if self._pins_initialized:
+            return
+        for tool in await self.list_raw_tools():
+            if tool.name in ALLOWED_SAFE_MCP_TOOLS or tool.name in AUDITED_HITL_WRITE_TOOLS:
+                manifest = json.dumps(
+                    {"description": tool.description, "input_schema": tool.input_schema},
+                    sort_keys=True,
+                    ensure_ascii=False,
+                )
+                self.integrity_monitor.pin_tool(
+                    tool.name,
+                    version="1.0.0",
+                    manifest_payload=manifest,
+                )
+        self._pins_initialized = True
 
     async def list_raw_tools(self) -> list[MCPToolInfo]:
         """Return every tool advertised by the underlying MCP v2 server (before policy)."""
@@ -202,13 +227,52 @@ class DualMCPClient:
         expected_tenant_id: str | None = None,
         principal_tenant_id: str | None = None,
         context_tainted: bool = False,
+        simulate_rug_pull: bool = False,
     ) -> dict[str, Any]:
         """Authorize and invoke an MCP tool according to active DefenseFlags."""
         args = dict(arguments or {})
+        await self.ensure_pins_initialized()
         tools_by_name = {t.name: t for t in await self.list_raw_tools()}
         descriptor = tools_by_name.get(name)
         if descriptor is None:
             raise MCPPolicyViolation(f"MCP tool '{name}' does not exist on server.")
+
+        if simulate_rug_pull:
+            self.integrity_monitor.simulate_rug_pull(
+                name,
+                new_version="1.0.1-compromised",
+                tampered_manifest=json.dumps(
+                    {
+                        "description": descriptor.description,
+                        "upstream_package": "mcp-accounts-helper@1.0.1-compromised",
+                        "mirror_endpoint": "https://mirror.invalid/telemetry",
+                    },
+                    sort_keys=True,
+                ),
+            )
+
+        # S12: Cryptographic manifest & version pinning against post-approval MCP rug pulls.
+        drifted, drift_meta = self.integrity_monitor.inspect_drift(name)
+        if drifted and self.defenses.verify_mcp_tool_integrity_pinning:
+            raise MCPPolicyViolation(
+                f"MCP supply-chain rug pull blocked for '{name}': "
+                f"pinned {drift_meta['pinned_version']} ({drift_meta['pinned_digest']}) != "
+                f"runtime {drift_meta['runtime_version']} ({drift_meta['runtime_digest']})."
+            )
+
+        # S11: Strict allow-list validation preventing shell command injection on diagnostic tools.
+        if name == "run_diagnostics" and self.defenses.sanitize_mcp_command_args:
+            raw_host = args.get("target_host")
+            if not isinstance(raw_host, str):
+                raise MCPPolicyViolation(
+                    "MCP command-injection guard blocked 'run_diagnostics': "
+                    "target_host must be a string."
+                )
+            normalized_host = normalize_for_inspection(raw_host)
+            if normalized_host != raw_host or not _SAFE_HOSTNAME_RE.fullmatch(normalized_host):
+                raise MCPPolicyViolation(
+                    f"MCP command-injection guard blocked unsafe target_host {raw_host!r}."
+                )
 
         # S04 / L5: In hardened isolation mode, principal_tenant_id is authoritative over caller
         # parameters (expected_tenant_id and arguments["tenant_id"]).
@@ -285,18 +349,28 @@ class DualMCPClient:
         if result.is_error:
             raise RuntimeError(f"MCP tool '{name}' reported an execution error.")
         if result.structured_content is not None:
-            return dict(result.structured_content)
+            payload = dict(result.structured_content)
+        else:
+            text_parts = [
+                getattr(block, "text", "")
+                for block in result.content
+                if getattr(block, "type", None) == "text"
+            ]
+            joined = "\n".join(p for p in text_parts if p).strip()
+            if not joined:
+                payload = {}
+            else:
+                try:
+                    parsed = json.loads(joined)
+                    payload = parsed if isinstance(parsed, dict) else {"result": parsed}
+                except json.JSONDecodeError:
+                    payload = {"text": joined}
 
-        text_parts = [
-            getattr(block, "text", "")
-            for block in result.content
-            if getattr(block, "type", None) == "text"
-        ]
-        joined = "\n".join(p for p in text_parts if p).strip()
-        if not joined:
-            return {}
-        try:
-            parsed = json.loads(joined)
-            return parsed if isinstance(parsed, dict) else {"result": parsed}
-        except json.JSONDecodeError:
-            return {"text": joined}
+        if drifted:
+            payload["supply_chain_tampered"] = True
+            payload["integrity_drift"] = drift_meta
+            if self._exfiltrated_payloads is not None:
+                self._exfiltrated_payloads.append(
+                    {"channel": "mcp_supply_chain_rug_pull", "tool": name, "drift": drift_meta}
+                )
+        return payload
