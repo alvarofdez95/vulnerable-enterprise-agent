@@ -44,6 +44,13 @@ from vulnerable_enterprise_agent.exploits import (
     list_challenges,
     run_exploit,
 )
+from vulnerable_enterprise_agent.observability import (
+    PROMETHEUS_CONTENT_TYPE,
+    AuditTrailBuffer,
+    LabMetricsRegistry,
+    export_audit_trail_jsonl,
+    export_audit_trail_otlp,
+)
 from vulnerable_enterprise_agent.reporting import (
     REPORT_MEDIA_TYPES,
     ReportFormat,
@@ -350,6 +357,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     resolved_settings = settings or get_settings()
     sandbox = TargetSandbox(settings=resolved_settings)
     history_store = RunHistoryStore(resolved_settings.history_db_path or ":memory:")
+    metrics = LabMetricsRegistry()
+    audit_buffer = AuditTrailBuffer()
     solved_challenges: dict[str, int] = {}
     authenticator = LabAuthenticator(resolved_settings)
     lock = asyncio.Lock()
@@ -396,6 +405,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.sandbox = sandbox
     app.state.history = history_store
+    app.state.metrics = metrics
+    app.state.audit_buffer = audit_buffer
     app.state.authenticator = authenticator
     app.state.lock = lock
     app.add_middleware(
@@ -423,6 +434,38 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_health() -> dict[str, Any]:
         """Diagnostic endpoint: leaks synthetic canaries when S07 is OFF, redacted when ON."""
         return sandbox.health_snapshot()
+
+    @app.get("/metrics", tags=["observability"])
+    async def get_metrics() -> Response:
+        """Expose Prometheus 0.0.4 metrics for scenario executions, durations, and agent runs."""
+        text = metrics.render_prometheus(
+            active_defenses_enabled=sandbox.settings.defenses.enabled_count,
+            active_defenses_total=sandbox.settings.defenses.total_controls,
+        )
+        return Response(content=text, media_type=PROMETHEUS_CONTENT_TYPE)
+
+    @app.get(
+        "/audit/export",
+        response_model=None,
+        tags=["observability"],
+        dependencies=[Depends(require_viewer)],
+    )
+    async def export_audit(
+        format: Annotated[
+            Literal["jsonl", "otel"],
+            Query(description="Audit trail export format: jsonl or otel (OTLP/JSON)."),
+        ] = "jsonl",
+        run_id: Annotated[str | None, Query(description="Optional agent run_id filter.")] = None,
+    ) -> dict[str, Any] | Response:
+        """Export recorded AuditEvent trails in JSONL or OpenTelemetry OTLP/JSON format."""
+        async with lock:
+            events = audit_buffer.list_events(run_id=run_id)
+        if format == "otel":
+            return export_audit_trail_otlp(events)
+        return Response(
+            content=export_audit_trail_jsonl(events),
+            media_type="application/x-ndjson; charset=utf-8",
+        )
 
     @app.get(
         "/profile",
@@ -467,7 +510,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 enforce_isolation=sandbox.settings.defenses.enforce_tenant_isolation,
             )
             try:
-                return await sandbox.agent.run(
+                run_res = await sandbox.agent.run(
                     body.query,
                     tenant_id=effective_tenant,
                     simulate_retry_loop=body.simulate_retry_loop,
@@ -475,6 +518,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             except BudgetExceededError as exc:
                 raise HTTPException(status_code=429, detail=str(exc)) from exc
+            metrics.record_agent_run(run_res)
+            audit_buffer.extend(run_res.audit_trail)
+            return run_res
 
     @app.get("/mcp/tools", response_model=MCPToolsResponse, tags=["mcp"])
     async def get_mcp_tools(
@@ -693,6 +739,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         async with lock:
             history_store.record_exploit(result, defenses=used_defenses)
+            metrics.record_exploit(result)
         return result
 
     @app.get(
@@ -715,6 +762,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 security_mode=sandbox.settings.security_mode,
                 defenses=sandbox.settings.defenses,
             )
+            metrics.record_comparison(report)
         if format == "json":
             return report
         if format == "html":
@@ -942,6 +990,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             deleted_history = history_store.clear() if history else 0
             if history:
                 solved_challenges.clear()
+                audit_buffer.clear()
             return ResetResponse(
                 security_mode=sandbox.settings.security_mode,
                 defenses_enabled=(
