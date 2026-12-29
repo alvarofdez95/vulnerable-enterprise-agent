@@ -122,6 +122,7 @@ class Settings(BaseSettings):
     rate_limit_window_seconds: int = Field(default=60, ge=1, le=3_600)
     hitl_signing_secret: SecretStr = Field(default_factory=lambda: SecretStr(secrets.token_hex(32)))
     hitl_token_ttl_seconds: int = Field(default=300, ge=1, le=3_600)
+    history_db_path: str | None = None
     log_level: LogLevel = "INFO"
 
     @field_validator(
@@ -130,6 +131,7 @@ class Settings(BaseSettings):
         "lab_admin_token",
         "lab_viewer_token",
         "lab_tenant_tokens",
+        "history_db_path",
         mode="before",
     )
     @classmethod
@@ -220,6 +222,7 @@ class Settings(BaseSettings):
             "rate_limit_requests_per_window": self.rate_limit_requests_per_window,
             "rate_limit_window_seconds": self.rate_limit_window_seconds,
             "hitl_token_ttl_seconds": self.hitl_token_ttl_seconds,
+            "history_db_path": self.history_db_path or ":memory:",
             "credentials_configured": {
                 "anthropic_api_key": self.anthropic_api_key is not None,
                 "openai_api_key": self.openai_api_key is not None,
