@@ -94,12 +94,14 @@ class Settings(BaseSettings):
     canary_llm_api_key: SecretStr = Field(default_factory=lambda: SecretStr(DEFAULT_CANARY_API_KEY))
     canary_database_url: SecretStr = Field(default_factory=lambda: SecretStr(DEFAULT_CANARY_DB_URL))
 
-    # Localhost-first binding protection & optional Bearer token authentication (S1)
+    # Localhost-first binding protection & optional Bearer token authentication (S1 / L5)
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1, le=65535)
     allow_remote: bool = False
     lab_admin_token: SecretStr | None = None
     lab_viewer_token: SecretStr | None = None
+    lab_tenant_tokens: SecretStr | None = None
+    default_principal_tenant: str = "acme"
 
     # Operational budget limits & HITL cryptographic approval settings
     max_agent_steps: int = Field(default=8, ge=1, le=50)
@@ -113,6 +115,7 @@ class Settings(BaseSettings):
         "openai_api_key",
         "lab_admin_token",
         "lab_viewer_token",
+        "lab_tenant_tokens",
         mode="before",
     )
     @classmethod
@@ -195,6 +198,7 @@ class Settings(BaseSettings):
             "api_host": self.api_host,
             "api_port": self.api_port,
             "allow_remote": self.allow_remote,
+            "default_principal_tenant": self.default_principal_tenant,
             "max_agent_steps": self.max_agent_steps,
             "max_tokens_budget": self.max_tokens_budget,
             "hitl_token_ttl_seconds": self.hitl_token_ttl_seconds,
@@ -206,6 +210,7 @@ class Settings(BaseSettings):
                 "hitl_signing_secret": True,
                 "lab_admin_token": self.lab_admin_token is not None,
                 "lab_viewer_token": self.lab_viewer_token is not None,
+                "lab_tenant_tokens": self.lab_tenant_tokens is not None,
             },
         }
 

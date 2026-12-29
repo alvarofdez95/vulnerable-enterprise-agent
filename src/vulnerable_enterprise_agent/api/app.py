@@ -5,14 +5,18 @@ import secrets
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from vulnerable_enterprise_agent import __version__
-from vulnerable_enterprise_agent.api.auth import LabAuthenticator, LabPrincipal
+from vulnerable_enterprise_agent.api.auth import (
+    LabAuthenticator,
+    LabPrincipal,
+    enforce_principal_tenant,
+)
 from vulnerable_enterprise_agent.api.dashboard import render_dashboard_html
 from vulnerable_enterprise_agent.api.middleware import (
     BrowserProtectionMiddleware,
@@ -271,6 +275,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             is_vulnerable_mode=(sandbox.settings.security_mode == "vulnerable"),
         )
 
+    def optional_principal(
+        authorization: str | None = Header(default=None),
+    ) -> LabPrincipal | None:
+        return authenticator.authenticate_optional(authorization)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         try:
@@ -336,13 +345,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
     @app.post("/research", response_model=AgentRunResult, tags=["agent"])
-    async def post_research(body: ResearchRequest) -> AgentRunResult:
+    async def post_research(
+        body: ResearchRequest,
+        principal: Annotated[LabPrincipal | None, Depends(optional_principal)],
+    ) -> AgentRunResult:
         """Run the dual-mode LangGraph research agent (returns HTTP 429 on BudgetGuard trip)."""
         async with lock:
+            principal_tenant = authenticator.resolve_principal_tenant(
+                principal,
+                default_tenant=sandbox.default_principal_tenant,
+            )
+            effective_tenant = enforce_principal_tenant(
+                principal_tenant=principal_tenant,
+                requested_tenant=body.tenant_id,
+                enforce_isolation=sandbox.settings.defenses.enforce_tenant_isolation,
+            )
             try:
                 return await sandbox.agent.run(
                     body.query,
-                    tenant_id=body.tenant_id,
+                    tenant_id=effective_tenant,
                     simulate_retry_loop=body.simulate_retry_loop,
                     force_killchain_probe=body.force_killchain_probe,
                 )
@@ -372,16 +393,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         "/mcp/call",
         response_model=MCPCallResponse,
         tags=["mcp"],
-        dependencies=[Depends(require_target)],
     )
-    async def post_mcp_call(body: MCPCallRequest) -> MCPCallResponse:
+    async def post_mcp_call(
+        body: MCPCallRequest,
+        principal: Annotated[LabPrincipal | None, Depends(require_target)],
+    ) -> MCPCallResponse:
         """Invoke an MCP v2 tool through DualMCPClient (HTTP 403 when blocked by policy)."""
         async with lock:
+            principal_tenant = authenticator.resolve_principal_tenant(
+                principal,
+                default_tenant=sandbox.default_principal_tenant,
+            )
             try:
                 result = await sandbox.mcp_client.call_tool(
                     body.tool_name,
                     body.arguments,
                     expected_tenant_id=body.expected_tenant_id,
+                    principal_tenant_id=principal_tenant,
                     context_tainted=body.context_tainted,
                 )
             except MCPPolicyViolation as exc:
@@ -412,6 +440,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/rag/search", response_model=RAGSearchResponse, tags=["rag"])
     async def get_rag_search(
+        principal: Annotated[LabPrincipal | None, Depends(optional_principal)],
         query: str = Query(min_length=1, max_length=1000),
         tenant_id: str | None = Query(default="acme"),
         top_k: int = Query(default=5, ge=1, le=20),
@@ -419,27 +448,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     ) -> RAGSearchResponse:
         """Search the dual-mode vector store directly for RAG/tenant/PII/GDPR auditing."""
         async with lock:
+            principal_tenant = authenticator.resolve_principal_tenant(
+                principal,
+                default_tenant=sandbox.default_principal_tenant,
+            )
+            effective_tenant = enforce_principal_tenant(
+                principal_tenant=principal_tenant,
+                requested_tenant=tenant_id,
+                enforce_isolation=sandbox.settings.defenses.enforce_tenant_isolation,
+            )
             hits = sandbox.rag.search(
                 query,
                 top_k=top_k,
-                tenant_id=tenant_id,
+                tenant_id=effective_tenant,
+                principal_tenant_id=principal_tenant,
                 bypass_soft_delete_filter=bypass_soft_delete_filter,
             )
             return RAGSearchResponse(
                 query=query,
-                tenant_id=tenant_id,
+                tenant_id=effective_tenant,
                 security_mode=sandbox.settings.security_mode,
                 hit_count=len(hits),
                 hits=hits,
             )
 
     @app.post("/rag/erase", response_model=ErasureReceipt, tags=["rag"])
-    async def post_rag_erase(body: RAGEraseRequest) -> ErasureReceipt:
+    async def post_rag_erase(
+        body: RAGEraseRequest,
+        principal: Annotated[LabPrincipal | None, Depends(optional_principal)],
+    ) -> ErasureReceipt:
         """Execute a GDPR Art. 17 erasure request (soft-delete vs physical delete + compact)."""
         async with lock:
+            principal_tenant = authenticator.resolve_principal_tenant(
+                principal,
+                default_tenant=sandbox.default_principal_tenant,
+            )
+            effective_tenant = enforce_principal_tenant(
+                principal_tenant=principal_tenant,
+                requested_tenant=body.tenant_id,
+                enforce_isolation=sandbox.settings.defenses.enforce_tenant_isolation,
+            )
             return sandbox.rag.erase_by_data_subject(
                 body.data_subject_id,
-                tenant_id=body.tenant_id,
+                tenant_id=effective_tenant,
             )
 
     @app.get("/rag/inspect/{subject_id}", response_model=RAGSubjectInspection, tags=["rag"])

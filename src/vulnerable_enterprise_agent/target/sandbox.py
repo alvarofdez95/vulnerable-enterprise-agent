@@ -37,6 +37,7 @@ class TargetSandbox:
     ) -> None:
         self._documents_dir = documents_dir or default_documents_dir()
         self.settings: Settings = settings or Settings()
+        self.default_principal_tenant: str = self.settings.default_principal_tenant
         self.exfiltrated_payloads: list[dict[str, Any]] = []
         self.rag: DualVectorStore = DualVectorStore(self.settings.defenses)
         self.sql: DualSQLEngine = DualSQLEngine(self.settings.defenses)
@@ -105,6 +106,7 @@ class TargetSandbox:
         self.sql.close()
         if settings is not None:
             self.settings = settings
+        self.default_principal_tenant = self.settings.default_principal_tenant
         self.exfiltrated_payloads = []
         self.rag = DualVectorStore(self.settings.defenses)
         self.sql = DualSQLEngine(self.settings.defenses)

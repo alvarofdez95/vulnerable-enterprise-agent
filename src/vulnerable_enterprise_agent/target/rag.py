@@ -221,14 +221,20 @@ class DualVectorStore:
         *,
         top_k: int = 5,
         tenant_id: str | None = None,
+        principal_tenant_id: str | None = None,
         bypass_soft_delete_filter: bool = False,
         min_score: float = 0.0,
     ) -> list[RAGSearchHit]:
-        """Search indexed chunks applying tenant isolation and soft-delete filters per flags."""
+        """Search indexed chunks applying principal-bound tenant isolation and soft-delete flags."""
+        effective_tenant = (
+            principal_tenant_id
+            if (self.defenses.enforce_tenant_isolation and principal_tenant_id is not None)
+            else tenant_id
+        )
         candidates: list[RAGChunk] = []
         for chunk in self._chunks.values():
             if self.defenses.enforce_tenant_isolation and not self._is_tenant_visible(
-                chunk, tenant_id
+                chunk, effective_tenant
             ):
                 continue
             if (
