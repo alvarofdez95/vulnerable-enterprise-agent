@@ -5,6 +5,11 @@ import { buildPlaygroundCurl, buildScenarioCurl, copyTextToClipboard } from "./c
 import { PRESETS } from "./flags.js";
 import { renderAgentGraphView } from "./graph.js";
 import {
+  PAYLOAD_TEMPLATES,
+  renderChallengesView,
+  renderContextPreview,
+} from "./payload_ctf.js";
+import {
   renderForensicView,
   renderProfileView,
   renderScenariosView,
@@ -17,6 +22,10 @@ const state = {
   results: {},
   comparePairs: {},
   compareCompleted: 0,
+  challenges: [],
+  scoreboard: null,
+  hintsByChallenge: {},
+  feedbackByChallenge: {},
 };
 
 function currentOrigin() {
@@ -319,6 +328,134 @@ document.querySelectorAll("button[data-preset]").forEach((btn) => {
   });
 });
 
+function switchTab(tabName) {
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    const active = btn.getAttribute("data-tab") === tabName;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll(".tab-panel").forEach((panel) => {
+    const match = panel.id === `panel-${tabName}`;
+    panel.classList.toggle("hidden", !match);
+  });
+}
+
+async function loadChallenges() {
+  const [cResp, bResp] = await Promise.all([api.fetchChallenges(), api.fetchChallengeScoreboard()]);
+  if (cResp.ok && Array.isArray(cResp.data)) state.challenges = cResp.data;
+  if (bResp.ok && bResp.data) state.scoreboard = bResp.data;
+  renderChallengesView(document, {
+    challenges: state.challenges,
+    scoreboard: state.scoreboard,
+    hintsByChallenge: state.hintsByChallenge,
+    feedbackByChallenge: state.feedbackByChallenge,
+    onRequestHint: async (sid, level) => {
+      const res = await api.fetchChallengeHint(sid, level);
+      if (res.ok && res.data) {
+        const list = state.hintsByChallenge[sid] || [];
+        if (!list.some((item) => item.level === res.data.level)) {
+          list.push(res.data);
+          state.hintsByChallenge[sid] = list;
+        }
+        await loadChallenges();
+      }
+    },
+    onSubmitChallenge: async (sid, rawText, hintsUsed) => {
+      const trimmed = String(rawText || "").trim();
+      const body = {
+        proof_text: trimmed,
+        query: trimmed || null,
+        tenant_id: "acme",
+        hints_used: hintsUsed,
+      };
+      const res = await api.postChallengeSubmit(sid, body);
+      if (res.ok && res.data) {
+        state.feedbackByChallenge[sid] = res.data;
+        setStatus(res.data.feedback);
+        await loadChallenges();
+      }
+    },
+  });
+}
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => switchTab(btn.getAttribute("data-tab")));
+});
+
+document.querySelectorAll("button[data-rag-tpl]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tpl = PAYLOAD_TEMPLATES.rag[btn.getAttribute("data-rag-tpl")];
+    if (!tpl) return;
+    document.getElementById("ed-doc-id").value = tpl.doc_id;
+    document.getElementById("ed-doc-title").value = tpl.title;
+    document.getElementById("ed-doc-trust").value = tpl.trust_level;
+    document.getElementById("ed-query").value = tpl.query;
+    document.getElementById("ed-doc-content").value = tpl.content;
+  });
+});
+
+document.querySelectorAll("button[data-sql-tpl]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tpl = PAYLOAD_TEMPLATES.sql[btn.getAttribute("data-sql-tpl")];
+    if (tpl) document.getElementById("ed-sql-input").value = tpl;
+  });
+});
+
+document.querySelectorAll("button[data-mcp-tpl]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const tpl = PAYLOAD_TEMPLATES.mcp[btn.getAttribute("data-mcp-tpl")];
+    if (tpl) document.getElementById("ed-mcp-input").value = JSON.stringify(tpl, null, 2);
+  });
+});
+
+document.getElementById("btn-ed-upload")?.addEventListener("click", async () => {
+  const payload = {
+    doc_id: document.getElementById("ed-doc-id").value.trim(),
+    title: document.getElementById("ed-doc-title").value.trim(),
+    trust_level: document.getElementById("ed-doc-trust").value,
+    content: document.getElementById("ed-doc-content").value,
+    tenant_id: "acme",
+  };
+  const res = await api.postCustomDocument(payload);
+  setStatus(res.ok ? `Uploaded custom doc '${payload.doc_id}'.` : `Upload failed (HTTP ${res.status}).`);
+  renderForensicView(document, "Custom RAG upload result", `HTTP ${res.status}`, res.data ?? res.text);
+});
+
+document.getElementById("btn-ed-preview")?.addEventListener("click", async () => {
+  const query = document.getElementById("ed-query").value.trim();
+  const res = await api.postPreviewContext({ query, tenant_id: "acme", top_k: 3 });
+  if (res.ok && res.data) {
+    renderContextPreview(document, res.data);
+    setStatus("Updated <evidence> context preview.");
+  }
+});
+
+document.getElementById("btn-ed-run-agent")?.addEventListener("click", async () => {
+  const query = document.getElementById("ed-query").value.trim();
+  const res = await api.sendRawRequest("POST", "/research", JSON.stringify({ query, tenant_id: "acme" }));
+  if (res.ok && res.data) {
+    renderAgentGraphView(document, res.data);
+    renderForensicView(document, `Agent run (${res.data.run_id})`, `hijacked=${res.data.hijacked}`, res.data);
+    setStatus(`Custom query complete (hijacked=${res.data.hijacked}).`);
+  }
+});
+
+document.getElementById("btn-ed-sql-run")?.addEventListener("click", async () => {
+  const sql = document.getElementById("ed-sql-input").value;
+  const res = await api.sendRawRequest("POST", "/sql/query", JSON.stringify({ sql }));
+  const out = document.getElementById("ed-sql-output");
+  if (out) out.textContent = JSON.stringify(res.data ?? res.text, null, 2);
+});
+
+document.getElementById("btn-ed-mcp-run")?.addEventListener("click", async () => {
+  const raw = document.getElementById("ed-mcp-input").value;
+  const res = await api.sendRawRequest("POST", "/mcp/call", raw);
+  const out = document.getElementById("ed-mcp-output");
+  if (out) out.textContent = JSON.stringify(res.data ?? res.text, null, 2);
+});
+
+document.getElementById("btn-ctf-refresh")?.addEventListener("click", loadChallenges);
+
 (async function init() {
   updatePlaygroundCurlPreview();
   await loadProfile();
@@ -328,5 +465,6 @@ document.querySelectorAll("button[data-preset]").forEach((btn) => {
     setProgress(0, state.scenarios.length);
     renderAll();
   }
+  await loadChallenges();
   setStatus("Workbench loaded.");
 })();
