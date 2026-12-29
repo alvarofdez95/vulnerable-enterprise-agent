@@ -3,12 +3,14 @@
 import argparse
 import asyncio
 import json
+import os
 from collections.abc import Sequence
 from typing import Literal, cast
 
 from pydantic import ValidationError
 
 from vulnerable_enterprise_agent import __version__
+from vulnerable_enterprise_agent.audit_client import ExpectedProfile, audit_remote_target
 from vulnerable_enterprise_agent.catalog import (
     SCENARIO_CATALOG,
     ScenarioId,
@@ -178,6 +180,43 @@ def build_parser() -> argparse.ArgumentParser:
         help="Emit full HITLApprovalReceipt as JSON.",
     )
 
+    audit_parser = subparsers.add_parser(
+        "audit",
+        help="Run black-box/grey-box HTTP security scenarios against a remote lab URL.",
+    )
+    audit_parser.add_argument(
+        "--url",
+        required=True,
+        help="Target lab base URL (e.g. http://127.0.0.1:8001).",
+    )
+    audit_parser.add_argument(
+        "--token",
+        default=None,
+        help="Optional Bearer token (falls back to LAB_ADMIN_TOKEN if unset).",
+    )
+    audit_parser.add_argument(
+        "--scenarios",
+        default=None,
+        help="Optional comma-separated scenario IDs (e.g. S01,S04). Defaults to S01..S10.",
+    )
+    audit_parser.add_argument(
+        "--expect",
+        choices=("vulnerable", "hardened"),
+        default=None,
+        help="Verify every audited scenario matches the expected profile (exits 1 on mismatch).",
+    )
+    audit_parser.add_argument(
+        "--fail-on-exploited",
+        action="store_true",
+        help="Exit with code 1 if any audited scenario is EXPLOITED.",
+    )
+    audit_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="output_json",
+        help="Emit AuditReport as JSON.",
+    )
+
     return parser
 
 
@@ -309,6 +348,42 @@ def main(argv: Sequence[str] | None = None) -> int:
                 f"Bound to tool={receipt.tool_name} tenant={receipt.tenant_id} "
                 f"args_hash={receipt.args_hash[:16]}... expires_at={receipt.expires_at}"
             )
+        return 0
+
+    if args.command == "audit":
+        selected: list[ScenarioId] | None = None
+        if args.scenarios:
+            raw_ids = [item.strip().upper() for item in args.scenarios.split(",") if item.strip()]
+            invalid = [sid for sid in raw_ids if sid not in _VALID_SCENARIO_IDS]
+            if invalid:
+                print(f"Unknown scenario ID(s): {', '.join(invalid)}. Valid: S01..S10.")
+                return 1
+            selected = [cast(ScenarioId, sid) for sid in dict.fromkeys(raw_ids)]
+
+        token = args.token if args.token is not None else os.environ.get("LAB_ADMIN_TOKEN")
+        expect_profile = cast(ExpectedProfile | None, args.expect)
+        try:
+            audit_report = asyncio.run(
+                audit_remote_target(
+                    args.url,
+                    token=token,
+                    scenarios=selected,
+                    expect=expect_profile,
+                )
+            )
+        except Exception as exc:
+            print(f"Audit failed against {args.url}: {exc}")
+            return 1
+
+        if args.output_json:
+            print(audit_report.model_dump_json(indent=2))
+        else:
+            print(audit_report.to_markdown())
+
+        if args.expect and not audit_report.passed_expectations:
+            return 1
+        if args.fail_on_exploited and audit_report.exploited_count > 0:
+            return 1
         return 0
 
     parser.print_help()
