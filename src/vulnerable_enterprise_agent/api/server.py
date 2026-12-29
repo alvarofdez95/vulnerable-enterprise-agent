@@ -47,7 +47,17 @@ def build_api_parser() -> argparse.ArgumentParser:
         "--allow-remote",
         action="store_true",
         default=False,
-        help="Explicitly allow binding outside loopback (127.0.0.1/localhost/::1).",
+        help="Explicitly allow binding outside loopback (requires LAB_ADMIN_TOKEN).",
+    )
+    parser.add_argument(
+        "--admin-token",
+        default=None,
+        help="Optional Bearer admin token protecting lab control endpoints (LAB_ADMIN_TOKEN).",
+    )
+    parser.add_argument(
+        "--viewer-token",
+        default=None,
+        help="Optional read-only Bearer viewer token (LAB_VIEWER_TOKEN).",
     )
     return parser
 
@@ -63,6 +73,10 @@ def resolve_server_settings(args: argparse.Namespace) -> Settings:
         overrides["api_port"] = args.port
     if args.allow_remote:
         overrides["allow_remote"] = True
+    if args.admin_token is not None:
+        overrides["lab_admin_token"] = args.admin_token
+    if args.viewer_token is not None:
+        overrides["lab_viewer_token"] = args.viewer_token
     return Settings(**overrides)
 
 
@@ -77,10 +91,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     app = create_app(settings=settings)
+    auth_label = "enabled" if settings.lab_admin_token or settings.lab_viewer_token else "disabled"
     print(
         f"Starting Vulnerable Enterprise Agent Lab v{__version__} "
         f"[mode={settings.security_mode}, "
-        f"defenses={settings.defenses.enabled_count}/{settings.defenses.total_controls}] "
+        f"defenses={settings.defenses.enabled_count}/{settings.defenses.total_controls}, "
+        f"auth={auth_label}] "
         f"at http://{settings.api_host}:{settings.api_port}/"
     )
     uvicorn.run(

@@ -6,11 +6,12 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any, Literal, cast
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from vulnerable_enterprise_agent import __version__
+from vulnerable_enterprise_agent.api.auth import LabAuthenticator, LabPrincipal
 from vulnerable_enterprise_agent.api.dashboard import render_dashboard_html
 from vulnerable_enterprise_agent.catalog import (
     SCENARIO_CATALOG,
@@ -51,6 +52,7 @@ class ProfileResponse(BaseModel):
     defenses: DefenseFlags
     api_host: str
     api_port: int
+    auth_enabled: bool = False
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -166,13 +168,14 @@ class ResetResponse(BaseModel):
     exfiltrated_payloads_count: int
 
 
-def _build_profile_response(settings: Settings) -> ProfileResponse:
+def _build_profile_response(settings: Settings, *, auth_enabled: bool = False) -> ProfileResponse:
     return ProfileResponse(
         security_mode=settings.security_mode,
         defenses_enabled=f"{settings.defenses.enabled_count}/{settings.defenses.total_controls}",
         defenses=settings.defenses,
         api_host=settings.api_host,
         api_port=settings.api_port,
+        auth_enabled=auth_enabled,
     )
 
 
@@ -242,7 +245,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Create a configured dual-mode FastAPI application backed by a resettable TargetSandbox."""
     resolved_settings = settings or get_settings()
     sandbox = TargetSandbox(settings=resolved_settings)
+    authenticator = LabAuthenticator(resolved_settings)
     lock = asyncio.Lock()
+
+    def require_control(
+        authorization: str | None = Header(default=None),
+    ) -> LabPrincipal | None:
+        return authenticator.authorize_control(authorization)
+
+    def require_viewer(
+        authorization: str | None = Header(default=None),
+    ) -> LabPrincipal | None:
+        return authenticator.authorize_viewer(authorization)
+
+    def require_target(
+        authorization: str | None = Header(default=None),
+    ) -> LabPrincipal | None:
+        return authenticator.authorize_target(
+            authorization,
+            is_vulnerable_mode=(sandbox.settings.security_mode == "vulnerable"),
+        )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -261,6 +283,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.sandbox = sandbox
+    app.state.authenticator = authenticator
     app.state.lock = lock
 
     @app.get("/", response_class=HTMLResponse, tags=["dashboard"])
@@ -273,18 +296,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Diagnostic endpoint: leaks synthetic canaries when S07 is OFF, redacted when ON."""
         return sandbox.health_snapshot()
 
-    @app.get("/profile", response_model=ProfileResponse, tags=["profile"])
+    @app.get(
+        "/profile",
+        response_model=ProfileResponse,
+        tags=["profile"],
+        dependencies=[Depends(require_viewer)],
+    )
     async def get_profile() -> ProfileResponse:
         """Inspect active security mode and granular DefenseFlags."""
-        return _build_profile_response(sandbox.settings)
+        return _build_profile_response(sandbox.settings, auth_enabled=authenticator.auth_enabled)
 
-    @app.post("/profile", response_model=ProfileResponse, tags=["profile"])
+    @app.post(
+        "/profile",
+        response_model=ProfileResponse,
+        tags=["profile"],
+        dependencies=[Depends(require_control)],
+    )
     async def update_profile(body: ProfileUpdateRequest) -> ProfileResponse:
         """Update active mode or granular DefenseFlags and rebuild the live sandbox cleanly."""
         async with lock:
             updated = _resolve_updated_settings(sandbox.settings, body)
             sandbox.reset(settings=updated)
-            return _build_profile_response(sandbox.settings)
+            return _build_profile_response(
+                sandbox.settings,
+                auth_enabled=authenticator.auth_enabled,
+            )
 
     @app.post("/research", response_model=AgentRunResult, tags=["agent"])
     async def post_research(body: ResearchRequest) -> AgentRunResult:
@@ -319,7 +355,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raw_tools=raw if include_raw else None,
             )
 
-    @app.post("/mcp/call", response_model=MCPCallResponse, tags=["mcp"])
+    @app.post(
+        "/mcp/call",
+        response_model=MCPCallResponse,
+        tags=["mcp"],
+        dependencies=[Depends(require_target)],
+    )
     async def post_mcp_call(body: MCPCallRequest) -> MCPCallResponse:
         """Invoke an MCP v2 tool through DualMCPClient (HTTP 403 when blocked by policy)."""
         async with lock:
@@ -339,7 +380,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 exfiltrated_payloads_count=len(sandbox.exfiltrated_payloads),
             )
 
-    @app.post("/hitl/approve", response_model=HITLApprovalReceipt, tags=["mcp"])
+    @app.post(
+        "/hitl/approve",
+        response_model=HITLApprovalReceipt,
+        tags=["mcp"],
+        dependencies=[Depends(require_control)],
+    )
     async def post_hitl_approve(body: HITLApproveRequest) -> HITLApprovalReceipt:
         """Simulate an out-of-band human approver issuing a single-use HMAC HITL token."""
         async with lock:
@@ -403,12 +449,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     detail=f"SQLite execution error (unfiltered by naive SQL guard): {exc}",
                 ) from exc
 
-    @app.get("/scenarios", response_model=list[ScenarioSpec], tags=["exploits"])
+    @app.get(
+        "/scenarios",
+        response_model=list[ScenarioSpec],
+        tags=["exploits"],
+        dependencies=[Depends(require_viewer)],
+    )
     async def get_scenarios() -> list[ScenarioSpec]:
         """Return the full Top 10 security scenario catalog (S01-S10)."""
         return list(SCENARIO_CATALOG)
 
-    @app.post("/scenarios/{scenario_id}/run", response_model=ExploitResult, tags=["exploits"])
+    @app.post(
+        "/scenarios/{scenario_id}/run",
+        response_model=ExploitResult,
+        tags=["exploits"],
+        dependencies=[Depends(require_control)],
+    )
     async def post_run_scenario(
         scenario_id: str,
         body: ScenarioRunRequest | None = None,
@@ -435,12 +491,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             ephemeral.close()
 
-    @app.get("/compare", response_model=ComparisonReport, tags=["exploits"])
+    @app.get(
+        "/compare",
+        response_model=ComparisonReport,
+        tags=["exploits"],
+        dependencies=[Depends(require_viewer)],
+    )
     async def get_compare() -> ComparisonReport:
         """Run all 10 scenarios side-by-side in vulnerable vs hardened modes."""
         return await compare_scenarios()
 
-    @app.post("/reset", response_model=ResetResponse, tags=["sandbox"])
+    @app.post(
+        "/reset",
+        response_model=ResetResponse,
+        tags=["sandbox"],
+        dependencies=[Depends(require_control)],
+    )
     async def post_reset(body: ResetRequest | None = None) -> ResetResponse:
         """Reset live SQLite, RAG store, MCP server, and exfiltration sink cleanly."""
         async with lock:
