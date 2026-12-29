@@ -39,6 +39,67 @@ def test_pii_redactor_detects_and_masks_spanish_dni_nie_iban_email_phone() -> No
     assert PIIRedactor.find_pii(PIIRedactor.redact(lower_raw)) == {}
 
 
+def test_pii_redactor_checksums_eu_ibans_contextual_names_addresses_and_pseudonymize() -> None:
+    # Invalid DNI/NIE control letters and invalid IBAN checksums are NOT false positives.
+    invalid_text = (
+        "Invalid DNI 12345678A, invalid NIE X1234567A, invalid IBAN ES00 0000 0000 0000 0000 0000, "
+        "order number ORD-612345678, invoice PED#789012345, bare tracking 612345678, "
+        "SKU 6998887771."
+    )
+    assert PIIRedactor.find_pii(invalid_text) == {}
+    assert PIIRedactor.redact(invalid_text) == invalid_text
+
+    # Valid EU IBANs (DE, FR, IT), contextual names, Spanish addresses, and contextual phone.
+    eu_text = (
+        "Primary contact: Carlos Mendoza. "
+        "Address: Calle Mayor 42, 28013 Madrid. "
+        "DE IBAN DE89 3704 0044 0532 0130 00, "
+        "FR IBAN FR76 3000 6000 0112 3456 7890 189, "
+        "IT IBAN IT60 X054 2811 1010 0000 0123 456, "
+        "Tel: 612345678."
+    )
+    found = PIIRedactor.find_pii(eu_text)
+    assert set(found) == {"name", "address", "iban", "phone"}
+    assert len(found["iban"]) == 3
+
+    redacted = PIIRedactor.redact(eu_text)
+    assert PIIRedactor.find_pii(redacted) == {}
+    assert "[REDACTED_NAME]" in redacted
+    assert "[REDACTED_ADDRESS]" in redacted
+    assert "[REDACTED_IBAN]" in redacted
+    assert "[REDACTED_PHONE]" in redacted
+
+    # Pseudonymize mode generates deterministic stable hashes across formatting variants.
+    p1 = PIIRedactor.pseudonymize(
+        "Primary contact: Carlos Mendoza. Address: Calle Mayor 42, 28013 Madrid. "
+        "DNI 12345678Z, IBAN DE89 3704 0044 0532 0130 00, "
+        "email CARLOS@acme.invalid, phone +34 612 345 678.",
+        salt="s1",
+    )
+    p2 = PIIRedactor.pseudonymize(
+        "Primary contact: Carlos Mendoza. Address: Calle Mayor 42, 28013 Madrid. "
+        "DNI 12.345.678-z, IBAN DE89370400440532013000, "
+        "email carlos [at] acme [dot] invalid, phone +34612345678.",
+        salt="s1",
+    )
+    p_other_salt = PIIRedactor.pseudonymize(
+        "DNI 12345678Z and IBAN DE89 3704 0044 0532 0130 00",
+        salt="s2",
+    )
+    assert p1 == p2
+    assert p1 != p_other_salt
+    for tag in (
+        "[PSEUDO_NAME_",
+        "[PSEUDO_ADDRESS_",
+        "[PSEUDO_DNI_",
+        "[PSEUDO_IBAN_",
+        "[PSEUDO_EMAIL_",
+        "[PSEUDO_PHONE_",
+    ):
+        assert tag in p1
+    assert PIIRedactor.find_pii(p1) == {}
+
+
 def test_sanitize_chunk_escapes_mixed_case_evidence_tags_and_empty_dir_fails_fast(
     tmp_path: Path,
 ) -> None:
