@@ -13,6 +13,16 @@ Laboratorio open-source de seguridad para agentes de IA empresariales (**LangGra
 
 ---
 
+## Vista previa del Security Workbench y modo CTF
+
+*Panel web zero-build servido en `127.0.0.1` bajo CSP3 estricta con nonce por petición (comparativa 15/15 `EXPLOITED` vs `BLOCKED`, 15 `DefenseFlags` y 15 retos guiados CTF):*
+
+| Comparativa 15/15 (`vulnerable` vs `hardened`) | Retos guiados CTF (`S01`-`S15`) |
+| :---: | :---: |
+| ![Security Workbench 15/15 Side-by-Side Comparison](docs/images/workbench-compare.png) | ![Guided CTF Challenges S01-S15](docs/images/ctf-challenges.png) |
+
+---
+
 ## Qué demuestra este laboratorio (y qué no)
 
 Un resultado **15/15 PASS** en `vuln-agent compare --all --verify-lab` suele malinterpretarse si no se explican sus límites con claridad:
